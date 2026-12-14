@@ -1,7 +1,7 @@
 export type Difficulty = 1 | 2 | 3;
 export type Lang = "ru" | "en";
 export type Direction = "ru-en" | "en-ru";
-export type InputMethod = "tap" | "swipe" | "button" | "keyboard" | "timeout";
+export type InputMethod = "tap" | "swipe" | "button" | "keyboard";
 
 export interface Concept {
   id: string;

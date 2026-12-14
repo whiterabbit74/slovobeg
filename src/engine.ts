@@ -1,4 +1,4 @@
-import { CONCEPTS, lessonById } from "./content";
+import { lessonById } from "./content";
 import type { Difficulty, Question, Run } from "./types";
 import { LEVELS } from "./types";
 
@@ -155,8 +155,4 @@ export function starsFor(correct: number): 0 | 1 | 2 | 3 {
   if (correct >= 8) return 2;
   if (correct >= 5) return 1;
   return 0;
-}
-
-export function conceptOf(id: string) {
-  return CONCEPTS[id];
 }

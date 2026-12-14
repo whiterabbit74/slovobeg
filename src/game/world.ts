@@ -161,7 +161,7 @@ function pineGeo(rng: Rng): TreeParts {
         g.rotateY(-a);
         g.translate(0, y, 0);
         // base in the shade of the tree, tips and upper tiers in the sun
-        paintXYZ(g, (x, yy, z) => dark.clone().lerp(light, THREE.MathUtils.clamp(Math.hypot(x, z) / len * 0.9 + k * 0.25, 0, 1)));
+        paintXYZ(g, (x, _y, z) => dark.clone().lerp(light, THREE.MathUtils.clamp(Math.hypot(x, z) / len * 0.9 + k * 0.25, 0, 1)));
         sphereNormals(g, new THREE.Vector3(0, y - 0.6, 0), 0);
         cards.push(g);
       }
