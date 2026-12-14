@@ -2,26 +2,34 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 
 /** final look: a touch more saturation and contrast, warm highlights, soft vignette (runs after tone mapping) */
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, aspect: { value: 1 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float aspect; varying vec2 vUv;
-    void main(){
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
-      float l = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(vec3(l), c, 1.16);                       // vibrance
-      c = (c - 0.5) * 1.06 + 0.5;                     // contrast
-      c *= mix(vec3(1.0), vec3(1.03, 1.0, 0.96), smoothstep(0.55, 1.0, l)); // warm highlights
-      vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
-      c *= 1.0 - 0.22 * smoothstep(0.45, 1.1, length(d)); // vignette
-      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-    }`,
-};
+/** the last pass: ACES tone mapping and sRGB output (what OutputPass does) plus the colour grade, in one draw.
+ *  Raw shader, so three does not inject its own tone-mapping chunk; it still feeds toneMappingExposure. */
+function finalPass() {
+  return new ShaderPass(new THREE.RawShaderMaterial({
+    uniforms: { tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, aspect: { value: 1 } },
+    vertexShader: `precision highp float;
+      uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix;
+      attribute vec3 position; attribute vec2 uv; varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `precision highp float;
+      uniform sampler2D tDiffuse; uniform float aspect; varying vec2 vUv;
+      #include <tonemapping_pars_fragment>
+      #include <colorspace_pars_fragment>
+      void main(){
+        vec3 c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(texture2D(tDiffuse, vUv).rgb), 1.0)).rgb;
+        float l = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(l), c, 1.16);                       // vibrance
+        c = (c - 0.5) * 1.06 + 0.5;                     // contrast
+        c *= mix(vec3(1.0), vec3(1.03, 1.0, 0.96), smoothstep(0.55, 1.0, l)); // warm highlights
+        vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
+        c *= 1.0 - 0.22 * smoothstep(0.45, 1.1, length(d)); // vignette
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+      }`,
+  }));
+}
 import { Fx } from "./fx";
 import { GateRow, LANE_X } from "./gates";
 import { Hero } from "./hero";
@@ -124,8 +132,8 @@ export class Stage {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.55, 0.92);
       this.composer.addPass(this.bloom);
-      this.composer.addPass(new OutputPass());
-      this.grade = new ShaderPass(GradeShader);
+      this.grade = finalPass();
+      this.grade.uniforms.toneMappingExposure.value = this.renderer.toneMappingExposure;
       this.composer.addPass(this.grade);
     }
     addEventListener("resize", () => this.resize());
