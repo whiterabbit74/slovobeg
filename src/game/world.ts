@@ -306,7 +306,7 @@ function addHouse(b: Batcher, x: number, z: number, ry: number, rng: Rng) {
   const put = (key: string, g: THREE.BufferGeometry) => b.add(key, g.applyMatrix4(M));
   const W = 6.5, D = 5.5, H = 3.2;
   // stone foundation
-  put("stone", paint(at(new THREE.BoxGeometry(W + 0.3, 0.5, D + 0.3), 0, 0.25, 0), "#8f8a80"));
+  put("vc", paint(at(new THREE.BoxGeometry(W + 0.3, 0.5, D + 0.3), 0, 0.25, 0), "#8f8a80"));
   // log walls, UV scaled so logs stay ~0.32m tall
   const walls = at(new THREE.BoxGeometry(W, H, D), 0, 0.5 + H / 2, 0);
   const uv = walls.getAttribute("uv");
@@ -348,7 +348,7 @@ function addHouse(b: Batcher, x: number, z: number, ry: number, rng: Rng) {
     for (let f = 0; f < 5; f++) put("plants", paint(at(new THREE.SphereGeometry(0.09, 6, 4), wx - 0.4 + f * 0.2, wy - 0.62, zf + 0.15), ["#e8392f", "#ffd23f", "#f2f2f2", "#d94fa8"][Math.floor(rng() * 4)]));
   }
   // chimney + gable window
-  put("stone", paint(at(new THREE.BoxGeometry(0.6, 1.6, 0.6), 1.4, 0.5 + H + 1.4, -0.6), "#a49c8f"));
+  put("vc", paint(at(new THREE.BoxGeometry(0.6, 1.6, 0.6), 1.4, 0.5 + H + 1.4, -0.6), "#a49c8f"));
   put("glass", at(new THREE.CircleGeometry(0.32, 16), 0, 0.5 + H + 0.9, D / 2 + 0.03 - 0.0));
   put("trim", paint(at(new THREE.TorusGeometry(0.36, 0.06, 6, 16), 0, 0.5 + H + 0.9, D / 2 + 0.06), trim));
   // ridge carving
@@ -789,7 +789,6 @@ export class World {
       log: new THREE.MeshStandardMaterial({ map: T.logWallTexture(), roughness: 0.85, vertexColors: true }),
       roof: new THREE.MeshStandardMaterial({ map: T.roofTexture(), roughness: 0.8, vertexColors: true }),
       trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
-      stone: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }),
       glass: new THREE.MeshStandardMaterial({ color: "#1d3c5e", roughness: 0.15, metalness: 0.3, emissive: "#0e2238", vertexColors: true }),
       s0: sign("АЛТАЙ"), s1: sign("СЛОВА"), s2: sign("ПРИКЛЮЧЕНИЯ"),
     };
@@ -798,9 +797,9 @@ export class World {
       copies: COPIES,
       // the farthest copy is always beyond the fade distance of small plants
       skip: (key, copy) => copy === COPIES[COPIES.length - 1] && (key === "plants" || key === "grass"),
-      shadow: ["wood", "trees", "needles", "leaves", "plants", "log", "roof", "vc", "stone", "s0", "s1", "s2", "trim"],
+      shadow: ["wood", "trees", "needles", "leaves", "plants", "log", "roof", "vc", "s0", "s1", "s2", "trim"],
       // foliage cards do not receive shadows: self-shadowing double-sided cards only adds noise
-      receive: ["vc", "wood", "trees", "plants", "grass", "log", "roof", "trim", "stone", "glass", "s0", "s1", "s2"],
+      receive: ["vc", "wood", "trees", "plants", "grass", "log", "roof", "trim", "glass", "s0", "s1", "s2"],
     });
     // shadows of foliage follow the leaf shapes, not the card quads
     group.traverse((o) => {
