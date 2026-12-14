@@ -26,7 +26,9 @@ function norm(g: THREE.BufferGeometry) {
   const n = g.index ? g.toNonIndexed() : g;
   if (!n.getAttribute("uv")) n.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(n.getAttribute("position").count * 2), 2));
   if (!n.getAttribute("color")) paint(n, 0xffffff);
-  n.computeVertexNormals();
+  // keep the primitive's own smooth normals: recomputing them on a non-indexed mesh facets every triangle,
+  // which made crowns and spruce tiers look like crumpled paper. Radial sphere normals keep foliage soft.
+  if (!n.getAttribute("normal")) n.computeVertexNormals();
   return n;
 }
 
@@ -40,9 +42,15 @@ function at(g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0, s:
 }
 
 function jitter(g: THREE.BufferGeometry, amount: number, rng: Rng) {
+  // offsets are keyed by the original position, so the duplicated vertices of a non-indexed mesh
+  // move together and the surface stays closed (random per-vertex offsets tore it into shards)
   const p = g.getAttribute("position");
+  const seen = new Map<string, [number, number, number]>();
   for (let i = 0; i < p.count; i++) {
-    p.setXYZ(i, p.getX(i) + (rng() - 0.5) * amount, p.getY(i) + (rng() - 0.5) * amount, p.getZ(i) + (rng() - 0.5) * amount);
+    const k = `${p.getX(i).toFixed(4)},${p.getY(i).toFixed(4)},${p.getZ(i).toFixed(4)}`;
+    let d = seen.get(k);
+    if (!d) { d = [(rng() - 0.5) * amount, (rng() - 0.5) * amount, (rng() - 0.5) * amount]; seen.set(k, d); }
+    p.setXYZ(i, p.getX(i) + d[0], p.getY(i) + d[1], p.getZ(i) + d[2]);
   }
   return g;
 }
@@ -73,15 +81,40 @@ class Batcher {
 
 const C = (h: string) => new THREE.Color(h);
 
+/** Spruce: stacked tiers whose rims are pulled into drooping branch tips, dark inside, sunlit tips */
 function pineGeo(rng: Rng) {
   const parts: THREE.BufferGeometry[] = [];
-  parts.push(paint(at(new THREE.CylinderGeometry(0.12, 0.2, 1.6, 6), 0, 0.8, 0), "#5b3a22"));
-  const tiers = 4;
+  parts.push(paint(at(new THREE.CylinderGeometry(0.08, 0.17, 1.5, 6), 0, 0.75, 0), "#4a2f1c"));
+  const tiers = 7, seg = 14;
+  const deep = C("#0a2416"), mid = C("#17432a"), tip = C("#3f7a3c"), top = C("#5a9446");
   for (let i = 0; i < tiers; i++) {
-    const r = 1.5 - i * 0.3, h = 2.0 - i * 0.2, y = 1.4 + i * 1.05;
-    const cone = jitter(new THREE.ConeGeometry(r, h, 9, 2), 0.12, rng);
-    const dark = C("#1f4a2c"), light = C("#3f7a3a");
-    parts.push(paint(at(cone, 0, y + h / 2, 0, rng() * 3), (yy) => dark.clone().lerp(light, THREE.MathUtils.clamp((yy - y) / h + 0.1, 0, 1))));
+    const k = i / (tiers - 1);
+    const r = 1.75 * (1 - k * 0.8) * (0.92 + rng() * 0.16);
+    const h = 1.35 - k * 0.35;
+    const y = 0.9 + i * 0.72 * (1 - k * 0.12);
+    const cone = new THREE.ConeGeometry(r, h, seg, 2);
+    const pos = cone.getAttribute("position");
+    const rot = rng() * Math.PI;
+    for (let v = 0; v < pos.count; v++) {
+      const x = pos.getX(v), yy = pos.getY(v), z = pos.getZ(v);
+      const d = Math.hypot(x, z);
+      if (d < 1e-4) continue;
+      const a = Math.atan2(z, x) + rot;
+      const lobe = 0.5 + 0.5 * Math.cos(a * (seg / 2)); // 1 at a branch tip, 0 between
+      const rim = (0.5 - yy / h); // 0 at apex .. 1 at the rim
+      const f = 1 - 0.3 * (1 - lobe) * rim;
+      pos.setXYZ(v, x * f, yy - 0.28 * lobe * rim * rim * r / 1.75 - 0.06 * rim, z * f);
+    }
+    const shade = (i === tiers - 1 ? top : tip).clone();
+    paint(cone, (_yy, vi) => {
+      const x = pos.getX(vi), z = pos.getZ(vi), yy = pos.getY(vi);
+      const out = THREE.MathUtils.clamp(Math.hypot(x, z) / r, 0, 1);
+      const up = THREE.MathUtils.clamp(0.5 + yy / h, 0, 1);
+      // the drooping rim is in its own shadow, sunlit needles only on the upper outer surface
+      const c = deep.clone().lerp(mid, up * 0.9).lerp(shade, Math.pow(out, 2.2) * up * 1.1);
+      return c.multiplyScalar(0.92 + rng() * 0.16);
+    });
+    parts.push(at(cone, 0, y + h / 2, 0, rng() * 3));
   }
   return mergeGeometries(parts.map(norm))!;
 }
@@ -94,12 +127,16 @@ function birchGeo(rng: Rng) {
     const b = bands[Math.floor(THREE.MathUtils.clamp(y / 5, 0, 0.999) * 15)];
     return b > 0.72 ? C("#2b2622") : C("#ece8df").multiplyScalar(0.9 + b * 0.1);
   }));
-  const leaf = [C("#7fb83c"), C("#97c94a"), C("#6aa232")];
-  for (let i = 0; i < 6; i++) {
-    const s = 0.9 + rng() * 0.7;
-    const g = jitter(new THREE.IcosahedronGeometry(1, 1), 0.25, rng);
-    const col = leaf[i % 3];
-    parts.push(paint(at(g, (rng() - 0.5) * 1.6, 4.2 + rng() * 2.2, (rng() - 0.5) * 1.6, 0, [s, s * 0.85, s]), (y) => col.clone().multiplyScalar(0.8 + 0.25 * THREE.MathUtils.clamp((y - 4) / 3, 0, 1))));
+  const leaf = [C("#6fae35"), C("#8cc443"), C("#5c9a2e"), C("#a3cf55")];
+  const shadow = C("#2f5d22");
+  for (let i = 0; i < 11; i++) {
+    const s = 0.55 + rng() * 0.55;
+    const a = rng() * Math.PI * 2, rr = 0.3 + rng() * 0.9;
+    const cy = 3.9 + rng() * 2.6;
+    const g = jitter(new THREE.IcosahedronGeometry(1, 2), 0.12, rng);
+    const col = leaf[i % 4];
+    // underside in shadow, crown tops catch the sun
+    parts.push(paint(at(g, Math.cos(a) * rr, cy, Math.sin(a) * rr, 0, [s, s * 0.82, s]), (y) => shadow.clone().lerp(col, THREE.MathUtils.smoothstep(y, cy - s * 0.7, cy + s * 0.5))));
   }
   return mergeGeometries(parts.map(norm))!;
 }
@@ -269,6 +306,99 @@ function makeSky() {
   return m;
 }
 
+/* ---------- terrain ---------- */
+
+/** seeded 2D gradient noise in roughly [-1, 1] */
+function gradientNoise(seed: number) {
+  const r = mulberry32(seed);
+  const perm = new Uint8Array(512);
+  const p = Array.from({ length: 256 }, (_, i) => i);
+  for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const gx = new Float32Array(256), gy = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const a = r() * Math.PI * 2; gx[i] = Math.cos(a); gy[i] = Math.sin(a); }
+  const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+  const dot = (ix: number, iy: number, x: number, y: number) => { const h = perm[(ix & 255) + perm[iy & 255]]; return gx[h] * x + gy[h] * y; };
+  return (x: number, y: number) => {
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const u = fade(fx), v = fade(fy);
+    const a = dot(ix, iy, fx, fy), b = dot(ix + 1, iy, fx - 1, fy);
+    const c = dot(ix, iy + 1, fx, fy - 1), d = dot(ix + 1, iy + 1, fx - 1, fy - 1);
+    return 1.41 * (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v);
+  };
+}
+
+/** ridged multifractal: sharp crests and gullies, 0..~1 */
+function ridged(n: (x: number, y: number) => number, x: number, y: number, oct = 6) {
+  let sum = 0, amp = 0.55, f = 1, w = 1;
+  for (let o = 0; o < oct; o++) {
+    let v = 1 - Math.abs(n(x * f, y * f));
+    v *= v; v *= w;
+    w = THREE.MathUtils.clamp(v * 1.8, 0, 1);
+    sum += v * amp; f *= 2.07; amp *= 0.5;
+  }
+  return sum;
+}
+
+interface RangeOpts {
+  seed: number; z0: number; z1: number; width: number; nx: number; nz: number;
+  height: number; base: number; scale: number;
+  /** half-width of the V-shaped valley the road runs into (0 = none) */
+  valley: number; valleyFloor: number;
+  snow: number; haze: number; forest: [string, string]; rock: [string, string];
+  /** dominant summits: [x, relative height, radius] */
+  peaks?: [number, number, number][];
+}
+
+/** a mountain range as a real heightfield with baked light and aerial haze (cheap: unlit material) */
+function mountainRange(o: RangeOpts) {
+  const n = gradientNoise(o.seed), mask = gradientNoise(o.seed + 1);
+  const depth = o.z0 - o.z1;
+  const heightAt = (x: number, z: number) => {
+    const t = THREE.MathUtils.clamp((o.z0 - z) / depth, 0, 1);
+    const env = THREE.MathUtils.smoothstep(t, 0, 0.55) * (1 - 0.25 * THREE.MathUtils.smoothstep(t, 0.8, 1));
+    let massif = 0.5 + 0.4 * mask(x / (o.scale * 3.1), 3.7);
+    for (const [px, ph, pr] of o.peaks ?? []) massif += ph * Math.exp(-(((x - px) / pr) ** 2));
+    const v = o.valley > 0 ? o.valleyFloor + (1 - o.valleyFloor) * THREE.MathUtils.smoothstep(Math.abs(x), o.valley * 0.15, o.valley) : 1;
+    return o.base + o.height * env * massif * v * ridged(n, x / o.scale, z / o.scale);
+  };
+  const g = new THREE.PlaneGeometry(o.width, depth, o.nx, o.nz);
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, 0, (o.z0 + o.z1) / 2);
+  const pos = g.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) pos.setY(i, heightAt(pos.getX(i), pos.getZ(i)));
+  g.computeVertexNormals();
+  const nrm = g.getAttribute("normal");
+  const cols = new Float32Array(pos.count * 3);
+  const L = new THREE.Vector3(0.82, 0.48, 0.3).normalize(); // low side light carves the ridges
+  const [f0, f1] = o.forest.map(C), [r0, r1] = o.rock.map(C);
+  const snow = C("#f4f8ff"), snowShade = C("#9fb6d6"), haze = C("#b4d0ee");
+  const c = new THREE.Color(), nv = new THREE.Vector3();
+  const tree = gradientNoise(o.seed + 7);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    nv.set(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    const slope = 1 - nv.y; // 0 flat .. 1 vertical
+    const line = o.snow + 18 * tree(x / 40, z / 40);
+    // forest up to a ragged tree line, rock above and on steep faces, snow on the gentler high ground
+    const rockT = THREE.MathUtils.smoothstep(y, line * 0.45, line * 0.75) + THREE.MathUtils.smoothstep(slope, 0.42, 0.62);
+    c.copy(f0).lerp(f1, 0.5 + 0.5 * tree(x / 9, z / 9));
+    c.lerp(r0.clone().lerp(r1, THREE.MathUtils.clamp(y / (o.base + o.height), 0, 1)), THREE.MathUtils.clamp(rockT, 0, 1));
+    const lit = 0.32 + 1.05 * Math.max(0, nv.dot(L)) + 0.12 * nv.y;
+    const snowy = y > line && slope < 0.46 + 0.14 * tree(x / 13, z / 13);
+    if (snowy) c.copy(snowShade).lerp(snow, THREE.MathUtils.clamp((lit - 0.6) * 1.6, 0, 1));
+    else c.multiplyScalar(lit);
+    // aerial perspective: farther and lower is hazier
+    const far = THREE.MathUtils.clamp((o.z0 - z) / depth, 0, 1);
+    c.lerp(haze, THREE.MathUtils.clamp(o.haze * (0.75 + 0.5 * far) + 0.12 * (1 - THREE.MathUtils.clamp(y / 60, 0, 1)) * o.haze * 4, 0, 0.9));
+    cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+  mesh.frustumCulled = false;
+  return { mesh, heightAt };
+}
+
 function ridge(rng: Rng, opts: { z: number; width: number; height: number; base: number; seg: number; colors: [string, string, string]; snow: number; haze: number; depth: number }) {
   const { width, seg } = opts;
   const freqs = Array.from({ length: 5 }, (_, i) => ({ f: (0.004 + rng() * 0.004) * (i + 1) ** 1.35, p: rng() * 10, a: 1 / (i + 1) ** 1.2 }));
@@ -384,10 +514,14 @@ export class World {
   private buildBackdrop() {
     const rng = mulberry32(77);
     // three layers like the reference: blue snowy peaks far away, forested mountains, green foothills
-    this.root.add(ridge(rng, { z: -620, width: 2600, height: 175, base: 30, seg: 320, colors: ["#3f6884", "#5b7699", "#ffffff"], snow: 96, haze: 0.12, depth: 70 }));
-    this.root.add(ridge(rng, { z: -470, width: 2000, height: 95, base: 8, seg: 240, colors: ["#2d6338", "#456f52", "#dfe9f2"], snow: 92, haze: 0.18, depth: 45 }));
-    this.root.add(ridge(rng, { z: -320, width: 1500, height: 38, base: 0, seg: 180, colors: ["#3d7d36", "#4f8f3b", "#68a14a"], snow: 999, haze: 0.06, depth: 30 }));
-    this.root.add(this.treeline(rng));
+    const far = mountainRange({ seed: 11, z0: -600, z1: -860, width: 2600, nx: 420, nz: 70, height: 240, base: 10, scale: 190, peaks: [[-75, 0.6, 110], [160, 0.45, 130], [-360, 0.35, 160], [420, 0.35, 160]],
+      valley: 0, valleyFloor: 1, snow: 118, haze: 0.13, forest: ["#2f5a4e", "#3f6a58"], rock: ["#2c4674", "#5673a6"] });
+    const mid = mountainRange({ seed: 23, z0: -420, z1: -620, width: 2000, nx: 340, nz: 60, height: 175, base: 0, scale: 120, peaks: [[-150, 0.5, 90], [130, 0.4, 80]],
+      valley: 70, valleyFloor: 0.2, snow: 118, haze: 0.07, forest: ["#1d4a2a", "#2f6a34"], rock: ["#4a5566", "#6e7a8a"] });
+    const hills = mountainRange({ seed: 37, z0: -250, z1: -430, width: 1500, nx: 260, nz: 50, height: 70, base: -1, scale: 90,
+      valley: 45, valleyFloor: 0.1, snow: 999, haze: 0.05, forest: ["#2c6431", "#4b8a3a"], rock: ["#5d7a4a", "#6f8a58"] });
+    this.root.add(far.mesh, mid.mesh, hills.mesh);
+    this.root.add(this.treeline(rng, hills.heightAt));
     // side hills so a wide screen never sees the edge of the world
     for (const s of [-1, 1]) {
       const h = ridge(rng, { z: 0, width: 600, height: 40, base: 5, seg: 80, colors: ["#3d7a37", "#55893c", "#6b9a4a"], snow: 999, haze: 0.1, depth: 30 });
@@ -399,36 +533,44 @@ export class World {
     for (let i = 0; i < 14; i++) {
       const mat = new THREE.SpriteMaterial({ map: T.cloudTexture(100 + i), fog: false, depthWrite: false, transparent: true, opacity: 0.96 });
       const sp = new THREE.Sprite(mat);
-      const front = i >= 9;
-      const w = front ? 110 + rng() * 90 : 170 + rng() * 160;
+      // all behind the summits and above them, so they frame the peaks instead of hiding them
+      const high = i >= 9;
+      const w = high ? 220 + rng() * 160 : 260 + rng() * 200;
       sp.scale.set(w, w / 2, 1);
-      sp.position.set(-560 + rng() * 1120, front ? 120 + rng() * 60 : 170 + rng() * 150, front ? -540 - rng() * 30 : -700 - rng() * 120);
+      sp.position.set(-700 + rng() * 1400, high ? 420 + rng() * 160 : 300 + rng() * 120, -980 - rng() * 120);
       this.clouds.push(sp);
       this.root.add(sp);
     }
   }
 
   /** dense dark spruce forest on the foothills: one instanced cone, a few thousand trees */
-  private treeline(rng: Rng) {
-    const n = 2200;
-    const g = new THREE.ConeGeometry(1, 1, 6, 1);
-    g.translate(0, 0.5, 0);
-    const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+  private treeline(rng: Rng, hillAt: (x: number, z: number) => number) {
+    const n = 2600;
+    // two stacked tiers read as a spruce even far away
+    const g = mergeGeometries([
+      new THREE.ConeGeometry(1, 0.62, 7, 1).translate(0, 0.31, 0),
+      new THREE.ConeGeometry(0.72, 0.62, 7, 1).translate(0, 0.66, 0),
+    ].map((x) => x.toNonIndexed()))!;
+    g.computeVertexNormals();
+    const mat = new THREE.MeshLambertMaterial({ flatShading: true, fog: false });
+    const hazeC = C("#a9c6e2");
     const mesh = new THREE.InstancedMesh(g, mat, n);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     const col = new THREE.Color();
     for (let i = 0; i < n; i++) {
       // bands left and right of the valley, thinning out towards the centre where the road runs
       const side = rng() < 0.5 ? -1 : 1;
-      const z = -120 - rng() * 230;
-      const x = side * (28 + Math.pow(rng(), 0.7) * 330);
-      // trees stand on the flat valley floor; farther from the road they grow taller, reading as a rising slope
-      const h = (7 + rng() * 8) * (1 + Math.min(1.6, (Math.abs(x) - 28) / 160));
-      p.set(x, -0.5, z);
+      const z = -120 - rng() * 290;
+      const x = side * (28 + Math.pow(rng(), 0.8) * 330);
+      const ground = z < -250 ? hillAt(x, z) : 0;
+      if (ground > 48) { i--; continue; } // no forest on the bare tops
+      const h = (8 + rng() * 9) * (1 + Math.min(0.8, (Math.abs(x) - 28) / 200));
+      p.set(x, ground - 0.8, z);
       sc.set(h * 0.32, h, h * 0.32);
       m.compose(p, q, sc);
       mesh.setMatrixAt(i, m);
-      col.setHSL(0.33 + rng() * 0.05, 0.42 + rng() * 0.15, 0.17 + rng() * 0.08);
+      col.setHSL(0.36 + rng() * 0.05, 0.38 + rng() * 0.15, 0.15 + rng() * 0.08);
+      col.lerp(hazeC, THREE.MathUtils.clamp((-z - 120) / 600, 0, 0.45)); // aerial perspective instead of the road fog
       mesh.setColorAt(i, col);
     }
     mesh.frustumCulled = false;

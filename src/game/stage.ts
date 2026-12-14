@@ -108,7 +108,7 @@ export class Stage {
     this.sun.shadow.mapSize.set(q.shadow, q.shadow);
     const sc = this.sun.shadow.camera;
     sc.left = -20; sc.right = 20; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
-    this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.035;
+    this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(new THREE.HemisphereLight("#bfdcff", "#5a7a34", 0.6));
 
