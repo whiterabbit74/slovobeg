@@ -7,7 +7,9 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
  * model's rest space (character faces +Z, left = +X, up = +Y), so poses are
  * written as plain angles and blended by weight.
  */
-type Rot = [x: number, y: number, z: number];
+/** x, y, z in rest space (Euler YXZ) plus an optional twist about the bone's own rest X axis
+ *  (the long axis of the arms in T-pose), applied first so it turns the palm without changing the swing */
+type Rot = [x: number, y: number, z: number, twist?: number];
 type Pose = Record<string, Rot>;
 
 export type HeroMode = "idle" | "wave" | "run" | "celebrate" | "think" | "ready" | "sad";
@@ -21,16 +23,20 @@ interface BoneRig {
 
 const FINGERS = ["Index", "Middle", "Ring", "Pinky"];
 const tmpQ = new THREE.Quaternion();
+const twQ = new THREE.Quaternion();
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+/** forearm + hand roll for the wave: T-pose palm faces down, raising the arm turns it outwards; this turns it to the front */
+const WAVE_TWIST = -Math.PI / 2;
 const tmpE = new THREE.Euler();
 
-function add(p: Pose, name: string, x = 0, y = 0, z = 0) {
-  const r = p[name] ?? (p[name] = [0, 0, 0]);
-  r[0] += x; r[1] += y; r[2] += z;
+function add(p: Pose, name: string, x = 0, y = 0, z = 0, tw = 0) {
+  const r = p[name] ?? (p[name] = [0, 0, 0, 0]);
+  r[0] += x; r[1] += y; r[2] += z; r[3] = (r[3] ?? 0) + tw;
 }
 
 function blendInto(target: Pose, src: Pose, w: number) {
   if (w <= 0.0001) return;
-  for (const k in src) add(target, k, src[k][0] * w, src[k][1] * w, src[k][2] * w);
+  for (const k in src) add(target, k, src[k][0] * w, src[k][1] * w, src[k][2] * w, (src[k][3] ?? 0) * w);
 }
 
 export interface BackpackColors { canvas: string; charm: string }
@@ -184,8 +190,9 @@ export class Hero {
     const f = (w - 0.3) * 8.4; // ~1.35 waves per second
     const sw = Math.sin(f) * amp;
     add(p, "UpperArmR", 0.35 * up, 0, (-2.3 - 0.06 * sw) * up);
-    add(p, "LowerArmR", 0, -0.2 * up, (-0.75 - 0.5 * sw) * up);
-    add(p, "HandR", 0, 0, -0.28 * Math.sin(f - 0.9) * amp); // wrist trails the forearm
+    // twist the forearm about its own axis so the palm, not the back of the hand, faces the viewer
+    add(p, "LowerArmR", 0, -0.2 * up, (-0.75 - 0.5 * sw) * up, WAVE_TWIST * 0.7 * up);
+    add(p, "HandR", 0, 0, -0.28 * Math.sin(f - 0.9) * amp, WAVE_TWIST * 0.3 * up); // wrist trails the forearm
     this.fingers(p, -0.25 * up, -0.2 * up, "R");
     add(p, "Head", 0.03 + 0.04 * up, -0.08 * up, -0.1 * up); // tilt towards the wave
     add(p, "Spine", 0, -0.05 * up, 0.05 * up + 0.015 * sw);
@@ -433,6 +440,7 @@ export class Hero {
       // R = Ry * Rx * Rz in model rest space, converted to bone local
       tmpE.set(rot[0], rot[1], rot[2], "YXZ");
       tmpQ.setFromEuler(tmpE);
+      if (rot[3]) tmpQ.multiply(twQ.setFromAxisAngle(X_AXIS, rot[3]));
       r.bone.quaternion.copy(r.q0).multiply(r.wInv).multiply(tmpQ).multiply(r.w);
     }
   }
