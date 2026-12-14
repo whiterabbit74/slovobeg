@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { chevronTexture, woodTexture } from "./textures";
 
 export const LANE_X: Record<number, number[]> = { 2: [-1.95, 1.95], 3: [-2.86, 0, 2.86] };
@@ -13,6 +14,49 @@ const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture("#a8703b"), ro
 const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture("#6e4423"), roughness: 0.7 });
 const stoneMat = new THREE.MeshStandardMaterial({ color: "#a59c8e", roughness: 0.9 });
 const chevTex = chevronTexture();
+
+const H = 3.7, POST = 0.38;
+const gemY = (width: number) => H + width * 0.275 + 0.45;
+const GEM_GEO = new THREE.OctahedronGeometry(0.28, 0);
+const CHEVRON_GEO = new THREE.PlaneGeometry(1.5, 3);
+
+interface GateFrame { stone: THREE.BufferGeometry; wood: THREE.BufferGeometry; dark: THREE.BufferGeometry; panel: THREE.BufferGeometry }
+const frames = new Map<number, GateFrame>();
+
+/** the static parts of a gate merged per material (3 draw calls instead of 15), shared by every gate of that width (RoundedBoxGeometry is not indexed, so all parts go non-indexed) */
+function gateFrame(width: number): GateFrame {
+  const cached = frames.get(width);
+  if (cached) return cached;
+  const parts = { stone: [] as THREE.BufferGeometry[], wood: [] as THREE.BufferGeometry[], dark: [] as THREE.BufferGeometry[] };
+  const put = (k: keyof typeof parts, g: THREE.BufferGeometry, x: number, y: number, z = 0, rx = 0, sy = 1) =>
+    parts[k].push((g.index ? g.toNonIndexed() : g).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, 0)), new THREE.Vector3(1, sy, 1))));
+  for (const s of [-1, 1]) {
+    const x = (s * width) / 2;
+    put("stone", new RoundedBoxGeometry(POST + 0.22, 0.45, POST + 0.22, 2, 0.05), x, 0.22); // stone base
+    put("wood", new RoundedBoxGeometry(POST, H, POST, 3, 0.06), x, H / 2 + 0.3);
+    put("dark", new RoundedBoxGeometry(POST + 0.14, 0.22, POST + 0.14, 2, 0.05), x, H + 0.32); // cap
+    put("dark", new THREE.SphereGeometry(0.13, 12, 8), x, H + 0.55); // knob
+    for (const y of [1.0, 2.8]) put("dark", new THREE.TorusGeometry(POST * 0.62, 0.035, 6, 16), x, y, 0, Math.PI / 2); // carved rings
+  }
+  // arch with an inner trim, and the frame around the gem
+  put("wood", new THREE.TorusGeometry(width / 2, 0.16, 10, 36, Math.PI), 0, H + 0.05, 0, 0, 0.55);
+  put("dark", new THREE.TorusGeometry(width / 2 - 0.12, 0.06, 8, 36, Math.PI), 0, H + 0.05, 0.12, 0, 0.55);
+  put("dark", new THREE.TorusGeometry(0.36, 0.07, 8, 20), 0, gemY(width), 0.05);
+  // glass panel: rectangle + half ellipse, uv normalised to its bounds
+  const shape = new THREE.Shape();
+  const w2 = width / 2 - POST / 2, top = H + 0.05;
+  shape.moveTo(-w2, 0.3); shape.lineTo(w2, 0.3); shape.lineTo(w2, top);
+  shape.absellipse(0, top, w2, w2 * 0.5, 0, Math.PI, false);
+  shape.lineTo(-w2, 0.3);
+  const panel = new THREE.ShapeGeometry(shape, 24);
+  const pos = panel.getAttribute("position"), uv = panel.getAttribute("uv");
+  const maxY = top + w2 * 0.5;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w2) / (2 * w2), (pos.getY(i) - 0.3) / (maxY - 0.3));
+  const merge = (list: THREE.BufferGeometry[]) => mergeGeometries(list, false)!;
+  const frame = { stone: merge(parts.stone), wood: merge(parts.wood), dark: merge(parts.dark), panel };
+  frames.set(width, frame);
+  return frame;
+}
 
 function panelMaterial() {
   return new THREE.ShaderMaterial({
@@ -50,56 +94,18 @@ export class Gate {
   private targetColor = NEUTRAL.clone();
 
   constructor(width: number) {
-    const h = 3.7, post = 0.38;
-    // stone bases
-    for (const s of [-1, 1]) {
-      const base = new THREE.Mesh(new RoundedBoxGeometry(post + 0.22, 0.45, post + 0.22, 2, 0.05), stoneMat);
-      base.position.set(s * width / 2, 0.22, 0);
-      const p = new THREE.Mesh(new RoundedBoxGeometry(post, h, post, 3, 0.06), woodMat);
-      p.position.set(s * width / 2, h / 2 + 0.3, 0);
-      const cap = new THREE.Mesh(new RoundedBoxGeometry(post + 0.14, 0.22, post + 0.14, 2, 0.05), darkWood);
-      cap.position.set(s * width / 2, h + 0.32, 0);
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), darkWood);
-      knob.position.set(s * width / 2, h + 0.55, 0);
-      // carved rings
-      for (const y of [1.0, 2.8]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(post * 0.62, 0.035, 6, 16), darkWood);
-        ring.rotation.x = Math.PI / 2; ring.position.set(s * width / 2, y, 0);
-        this.group.add(ring);
-      }
-      this.group.add(base, p, cap, knob);
-    }
-    // arch
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(width / 2, 0.16, 10, 36, Math.PI), woodMat);
-    arch.position.set(0, h + 0.05, 0);
-    arch.scale.set(1, 0.55, 1);
-    const arch2 = new THREE.Mesh(new THREE.TorusGeometry(width / 2 - 0.12, 0.06, 8, 36, Math.PI), darkWood);
-    arch2.position.copy(arch.position); arch2.scale.copy(arch.scale); arch2.position.z = 0.12;
-    this.group.add(arch, arch2);
-    // gem
-    this.gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshStandardMaterial({ color: "#ffd56b", emissive: "#ffb21a", emissiveIntensity: 0.8, roughness: 0.15, metalness: 0.4 }));
+    const f = gateFrame(width);
+    for (const [geo, mat] of [[f.stone, stoneMat], [f.wood, woodMat], [f.dark, darkWood]] as const) this.group.add(new THREE.Mesh(geo, mat));
+    this.gem = new THREE.Mesh(GEM_GEO, new THREE.MeshStandardMaterial({ color: "#ffd56b", emissive: "#ffb21a", emissiveIntensity: 0.8, roughness: 0.15, metalness: 0.4 }));
     this.gem.scale.set(1, 1.35, 0.6);
-    this.gem.position.set(0, h + width * 0.275 + 0.45, 0.05);
-    const gemFrame = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.07, 8, 20), darkWood);
-    gemFrame.position.copy(this.gem.position);
-    this.group.add(this.gem, gemFrame);
-    // glass panel: rectangle + half ellipse
-    const shape = new THREE.Shape();
-    const w2 = width / 2 - post / 2, top = h + 0.05;
-    shape.moveTo(-w2, 0.3); shape.lineTo(w2, 0.3); shape.lineTo(w2, top);
-    shape.absellipse(0, top, w2, w2 * 0.5, 0, Math.PI, false);
-    shape.lineTo(-w2, 0.3);
-    const pg = new THREE.ShapeGeometry(shape, 24);
-    // normalised uv
-    const pos = pg.getAttribute("position"), uv = pg.getAttribute("uv");
-    const maxY = top + w2 * 0.5;
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w2) / (2 * w2), (pos.getY(i) - 0.3) / (maxY - 0.3));
+    this.gem.position.set(0, gemY(width), 0.05);
+    this.group.add(this.gem);
     this.panelMat = panelMaterial();
-    this.panel = new THREE.Mesh(pg, this.panelMat);
+    this.panel = new THREE.Mesh(f.panel, this.panelMat);
     this.panel.renderOrder = 2;
     this.group.add(this.panel);
     // chevrons painted on the road in front of the gate
-    this.chevrons = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3), new THREE.MeshBasicMaterial({ map: chevTex, transparent: true, opacity: 0.5, depthWrite: false, color: NEUTRAL, toneMapped: false }));
+    this.chevrons = new THREE.Mesh(CHEVRON_GEO, new THREE.MeshBasicMaterial({ map: chevTex, transparent: true, opacity: 0.5, depthWrite: false, color: NEUTRAL, toneMapped: false }));
     this.chevrons.rotation.x = -Math.PI / 2;
     this.chevrons.rotation.z = Math.PI;
     this.chevrons.position.set(0, 0.02, 3.2);
