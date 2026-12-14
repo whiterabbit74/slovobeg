@@ -68,10 +68,11 @@ export class Audio {
   }
 
   setMusic(on: boolean) {
+    const was = this.music;
     this.music = on;
     if (!this.ctx) return;
     this.musicGain.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.4);
-    if (!on) this.fadeUntil = this.ctx.currentTime + 2.5;
+    if (was && !on) this.fadeUntil = this.ctx.currentTime + 2.5; // switched off now: let the tail fade out
   }
 
   duck(on: boolean) {
