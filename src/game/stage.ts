@@ -50,6 +50,8 @@ export class Stage {
   private shake = 0;
   speed = 0;
   targetSpeed = 0;
+  /** stronger braking (pause): stops within about a metre instead of coasting */
+  brake = false;
   fovKick = 0;
   time = 0;
   onTick: (dt: number) => void = () => {};
@@ -193,7 +195,7 @@ export class Stage {
   }
 
   private frame(dt: number) {
-    this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-dt * 2.5));
+    this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-dt * (this.brake ? 7 : this.targetSpeed > this.speed ? 1.8 : 2.2)));
     const dz = this.speed * dt;
     this.onTick(dt);
     this.world.advance(dz, this.time);

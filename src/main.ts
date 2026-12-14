@@ -129,9 +129,10 @@ function showMenu() {
     stage.setCam("menu");
     stage.clearRows();
     stage.targetSpeed = 0;
+    stage.brake = false;
     stage.hero.setMode("wave");
+    stage.hero.fidgets = true;
     stage.hero.turnTarget = 0;
-    stage.hero.laneX = 0;
     stage.hero.setSmile(0.75);
     setTimeout(() => { if (screen === "menu" && stage) stage.hero.setMode("idle"); }, 2600);
   }
@@ -329,14 +330,29 @@ function startRun(lessonId: string) {
   app.classList.add("running");
   if (stage) {
     stage.setLanes(cfg.lanes);
-    stage.hero.setMode("run");
+    // turn round with little steps, crouch into a set position, then burst off on "Go!"
+    stage.hero.setMode("ready");
+    stage.hero.fidgets = false;
     stage.hero.turnTarget = 1;
-    stage.hero.setSmile(0.5);
+    stage.hero.setSmile(0.7);
     stage.setCam("run");
-    stage.targetSpeed = cfg.speed;
+    stage.targetSpeed = 0;
   }
   renderHud();
-  audio.sfx("whoosh");
+  callout(t.ready, "ready");
+  goFired = false;
+}
+
+const INTRO_GO = 1.1; // seconds of "get set" before the first stride
+let goFired = false;
+
+/** big centered word for start / special moments */
+function callout(text: string, kind: string) {
+  const el = document.createElement("div");
+  el.className = `callout ${kind}`;
+  el.textContent = text;
+  app.appendChild(el);
+  setTimeout(() => el.remove(), kind === "go" ? 900 : 1150);
 }
 
 function renderHud() {
@@ -483,13 +499,23 @@ function finishRun() {
   audio.sfx("finish");
   if (stage) {
     stage.targetSpeed = 0;
-    stage.hero.setMode(r.correct >= 5 ? "celebrate" : "idle");
-    stage.hero.setSmile(r.correct >= 5 ? 1 : 0.5);
-    stage.hero.laneX = 0;
-    stage.setCam("finish");
-    if (r.correct >= 5) stage.fx.celebrate(new THREE.Vector3(0, 0, 0));
+    lane = null;
+    const s = stage;
+    // let him run out the speed first, then turn to the camera and react
+    setTimeout(() => {
+      if (screen !== "run") return;
+      s.hero.turnTarget = 0;
+      s.setCam("finish");
+    }, 650);
+    setTimeout(() => {
+      if (screen !== "run") return;
+      const good = r.correct >= 5;
+      s.hero.setMode(good ? "celebrate" : "sad");
+      s.hero.setSmile(good ? 1 : 0.15);
+      if (good) s.fx.celebrate(new THREE.Vector3(s.hero.laneX, 0, 0));
+    }, 1150);
   }
-  setTimeout(() => showResults(r, stars, prev.stars), 1300);
+  setTimeout(() => showResults(r, stars, prev.stars), 1900);
 }
 
 function showResults(r: Run, stars: number, prevStars: number) {
@@ -519,9 +545,13 @@ function showResults(r: Run, stars: number, prevStars: number) {
 function togglePause(on: boolean) {
   if (screen !== "run") return;
   paused = on;
-  if (stage) stage.targetSpeed = on ? 0 : run ? LEVELS[run.difficulty].speed : 0;
+  if (stage) {
+    stage.targetSpeed = on ? 0 : run && phase !== "intro" && phase !== "done" ? LEVELS[run.difficulty].speed * (1 + run.correct * 0.025) : 0;
+    stage.brake = on;
+    if (!on) { stage.hero.turnTarget = 1; if (phase !== "intro" && phase !== "done") stage.hero.setMode("run"); }
+  }
   if (on) {
-    if (stage) stage.speed = 0;
+    document.querySelectorAll(".callout").forEach((el) => el.remove());
     sheet(t.pause, `<div class="col"><button class="play" data-act="resume">${esc(t.resume)}</button><button class="btn purple" data-act="menu">${esc(t.toMenu)}</button></div>`, "pause");
   } else closeSheet();
 }
@@ -532,16 +562,25 @@ function tick(dt: number) {
   if (screen === "menu") positionBubble();
   if (screen !== "run" || !run || paused) {
     if (stage && screen !== "run") stage.hero.laneX += (0 - stage.hero.laneX) * (1 - Math.exp(-dt * 6));
+    // paused: once he has stopped, he turns half round and waits, looking back at the player
+    if (stage && paused && stage.speed < 0.6) { stage.hero.turnTarget = 0.62; stage.hero.setMode("idle"); }
     return;
   }
   const cfg = LEVELS[run.difficulty];
   phaseT += dt;
   // runner follows the chosen lane
   if (stage) {
-    const tx = stage.laneX(lane ?? heroLane);
+    const tx = phase === "done" ? 0 : stage.laneX(lane ?? heroLane);
     stage.hero.laneX += (tx - stage.hero.laneX) * (1 - Math.exp(-dt * 9));
   }
-  if (phase === "intro" && phaseT > 1.4) spawnGate();
+  if (phase === "intro" && phaseT > INTRO_GO && !goFired) {
+    goFired = true;
+    callout(t.go, "go");
+    audio.sfx("whoosh");
+    vibrate(12);
+    if (stage) { stage.hero.setMode("run"); stage.targetSpeed = cfg.speed; stage.kick(0.05); stage.fovKick = 4; }
+  }
+  if (phase === "intro" && phaseT > INTRO_GO + 0.7) spawnGate();
   if (phase === "approach") {
     const z = stage?.row ? stage.row.group.position.z : (fallbackZ += cfg.speed * dt);
     const remain = Math.max(0, -z / cfg.speed);
