@@ -407,6 +407,7 @@ function spawnGate() {
   if (stage) stage.spawnRow(cfg.speed * cfg.answerTime);
   else fallbackZ = -cfg.speed * cfg.answerTime;
   updatePrompt();
+  markCtrls(null, null);
   const p = $("#prompt"); p?.classList.remove("pop"); void p?.offsetWidth; p?.classList.add("pop");
 }
 
@@ -422,6 +423,15 @@ function select(dir: number | null, absolute: number | null, how: InputMethod) {
   lane = next; heroLane = next; moved = true; lastInput = how;
   $("#hintpill")?.classList.add("hide");
   labels.querySelectorAll(".glabel").forEach((el, i) => el.classList.toggle("sel", i === lane));
+  markCtrls(lanes === 2 ? lane : null, "on");
+}
+
+/** highlights the on-screen button that matches the chosen side (2 lanes), or flashes the result on it */
+function markCtrls(side: number | null, cls: "on" | "good" | "bad" | null) {
+  document.querySelectorAll<HTMLElement>(".ctrl").forEach((el, i) => {
+    el.classList.remove("on", "good", "bad");
+    if (cls && side === i) el.classList.add(cls);
+  });
 }
 
 function resolve() {
@@ -440,6 +450,7 @@ function resolve() {
   labels.querySelectorAll<HTMLElement>(".glabel").forEach((el, i) => {
     el.classList.add(i === q.correctLane ? "good" : i === chosen ? "bad" : "dim");
   });
+  if (run.lanes === 2) markCtrls(chosen, chosen === null ? null : chosen === q.correctLane ? "good" : "bad");
   if (res.correct) {
     w.correct++; data.records.correct++;
     streak++; bestStreakRun = Math.max(bestStreakRun, streak);
@@ -524,7 +535,7 @@ function showResults(r: Run, stars: number, prevStars: number) {
   const lesson = lessonById(r.lessonId);
   const seen = new Map<string, boolean>();
   for (const w of runWords) seen.set(w.id, (seen.get(w.id) ?? true) && w.ok);
-  const words = [...seen].map(([id, ok]) => { const c = CONCEPTS[id]; return `<li class="${ok ? "ok" : "miss"}">${c.glyph} <span>${esc(src(c))}</span> <b>${esc(dst(c))}</b><button class="say" data-say="${id}" aria-label="▶">🔊</button></li>`; }).join("");
+  const words = [...seen].map(([id, ok], i) => { const c = CONCEPTS[id]; return `<li class="${ok ? "ok" : "miss"}" style="--i:${i}">${c.glyph} <span>${esc(src(c))}</span> <b>${esc(dst(c))}</b><button class="say" data-say="${id}" aria-label="▶">🔊</button></li>`; }).join("");
   const suggestNext = r.correct >= 8 && r.difficulty < 3;
   const showRate = data.ratings.length < 50 && data.records.runs % 3 === 1;
   ui.innerHTML = `<div class="results">
@@ -715,6 +726,9 @@ app.addEventListener("pointerup", (e) => {
     const w = innerWidth;
     const abs = lanes === 2 ? (e.clientX < w / 2 ? 0 : 1) : Math.min(2, Math.floor((e.clientX / w) * 3));
     select(null, abs, "tap");
+    const rp = document.createElement("div");
+    rp.className = "ripple"; rp.style.left = `${e.clientX}px`; rp.style.top = `${e.clientY}px`;
+    app.appendChild(rp); setTimeout(() => rp.remove(), 500);
   }
   touch = null;
 });

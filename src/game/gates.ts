@@ -174,7 +174,8 @@ export class GateRow {
     for (const g of this.gates) g.update(dt, time);
     // once the runner is through, the row sinks into the road instead of flying into the camera
     const z = this.group.position.z;
-    this.group.position.y = z > 0.8 ? -(z - 0.8) * 2.4 : 0;
-    if (z > 3.2) { this.group.visible = false; this.active = false; }
+    // starts dropping as the runner enters and is fully gone long before it could reach the camera
+    this.group.position.y = z > -0.3 ? -Math.pow(z + 0.3, 1.4) * 3.2 : 0;
+    if (z > 1.6) { this.group.visible = false; this.active = false; }
   }
 }

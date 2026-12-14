@@ -308,3 +308,40 @@ button:focus-visible, input:focus-visible + i { outline: 3px solid #fff; outline
 @keyframes calloutGo { 0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 25% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }
   70% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 100% { transform: translate(-50%, -60%) scale(1.35); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .callout { animation-duration: .01s !important; } }
+
+/* ---------- screen entrances ---------- */
+.menu > .topbar { animation: dropIn .45s cubic-bezier(.2,1.3,.4,1) both; }
+.menu > .logo { animation: dropIn .6s cubic-bezier(.2,1.5,.4,1) .05s both; }
+.menu > :nth-child(3) { animation: pop .5s cubic-bezier(.3,1.6,.5,1) .18s both; }
+.menu > :nth-child(n+4):not(.side):not(.bubble) { animation: up .45s cubic-bezier(.2,1.2,.4,1) both; }
+.menu > :nth-child(5) { animation-delay: .22s; } .menu > :nth-child(6) { animation-delay: .28s; }
+.menu > :nth-child(7) { animation-delay: .34s; } .menu > :nth-child(8) { animation-delay: .4s; }
+.side { animation: slideL .5s cubic-bezier(.2,1.2,.4,1) .3s both; }
+.hud > .topbar { animation: dropIn .4s cubic-bezier(.2,1.3,.4,1) both; }
+.hud > .controls { animation: up .45s cubic-bezier(.2,1.2,.4,1) .1s both; }
+@keyframes dropIn { from { transform: translateY(-36px); opacity: 0; } }
+@keyframes slideL { from { transform: translateX(60px); opacity: 0; } }
+
+/* ---------- run feedback ---------- */
+.ctrl { transition: filter .15s, transform .1s, box-shadow .2s; }
+.ctrl.on { filter: brightness(1.12) saturate(1.15); box-shadow: inset 0 3px 0 rgba(255,255,255,.5), 0 0 0 4px #fff7b0, 0 0 22px rgba(255,230,90,.75), 0 6px 0 #173f8a; }
+.ctrl.good { background: linear-gradient(#b8f38a, #5fcf35 50%, #2f9a1e); box-shadow: inset 0 3px 0 rgba(255,255,255,.5), 0 6px 0 #1f6c13, 0 0 24px rgba(110,255,90,.7); }
+.ctrl.bad { background: linear-gradient(#ffb3a0, #f2603f 50%, #c33421); box-shadow: inset 0 3px 0 rgba(255,255,255,.45), 0 6px 0 #861c10, 0 0 24px rgba(255,90,60,.6); animation: shake .35s; }
+.prompt .timer i.low { animation: timerPulse .5s ease-in-out infinite alternate; }
+@keyframes timerPulse { to { filter: brightness(1.35); } }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.ripple { position: absolute; z-index: 6; width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 50%; pointer-events: none;
+  border: 4px solid rgba(255,255,255,.85); box-shadow: 0 0 18px rgba(255,255,255,.6); animation: ripple .45s ease-out forwards; }
+@keyframes ripple { from { transform: scale(.2); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+
+/* ---------- pause & results ---------- */
+.sheet-wrap.pause { backdrop-filter: blur(6px) saturate(1.1); background: rgba(8,20,45,.35); }
+.results .card > * { animation: up .4s cubic-bezier(.2,1.2,.4,1) both; }
+.results .card > :nth-child(2) { animation: none; }
+.results .card > :nth-child(3) { animation-delay: .5s; } .results .card > :nth-child(4) { animation-delay: .55s; }
+.results .card > :nth-child(5) { animation-delay: .6s; } .results .card > :nth-child(6) { animation-delay: .65s; }
+.results .card > :nth-child(7) { animation-delay: .7s; } .results .card > :nth-child(n+8) { animation-delay: .8s; }
+.words li { animation: pop .35s cubic-bezier(.3,1.6,.5,1) calc(.7s + var(--i, 0) * 60ms) both; }
+.results .play { animation: up .4s cubic-bezier(.2,1.2,.4,1) .85s both, glowPulse 1.6s ease-in-out 1.5s infinite; }
+@keyframes glowPulse { 50% { filter: brightness(1.08); transform: scale(1.02); } }
+@media (prefers-reduced-motion: reduce) { .menu > *, .hud > *, .results .card > *, .words li, .results .play, .side { animation: none !important; } }
