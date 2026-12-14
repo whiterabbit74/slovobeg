@@ -1,0 +1,512 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mulberry32, type Rng } from "../engine";
+import * as T from "./textures";
+
+export const TILE = 96;
+export const ROAD_HALF = 4.3;
+const COPIES = [1, 0, -1, -2]; // tile offsets (in TILE units) kept alive around the runner
+
+/* ---------- geometry helpers ---------- */
+
+function paint(g: THREE.BufferGeometry, color: THREE.ColorRepresentation | ((y: number, i: number) => THREE.Color)) {
+  const pos = g.getAttribute("position");
+  const arr = new Float32Array(pos.count * 3);
+  const fixed = typeof color === "function" ? null : new THREE.Color(color);
+  for (let i = 0; i < pos.count; i++) {
+    const c = fixed ?? (color as (y: number, i: number) => THREE.Color)(pos.getY(i), i);
+    arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+function norm(g: THREE.BufferGeometry) {
+  // merged geometries need identical attribute sets
+  const n = g.index ? g.toNonIndexed() : g;
+  if (!n.getAttribute("uv")) n.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(n.getAttribute("position").count * 2), 2));
+  if (!n.getAttribute("color")) paint(n, 0xffffff);
+  n.computeVertexNormals();
+  return n;
+}
+
+function at(g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1, rx = 0, rz = 0) {
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, "YXZ")),
+    Array.isArray(s) ? new THREE.Vector3(...s) : new THREE.Vector3(s, s, s),
+  );
+  return g.clone().applyMatrix4(m);
+}
+
+function jitter(g: THREE.BufferGeometry, amount: number, rng: Rng) {
+  const p = g.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    p.setXYZ(i, p.getX(i) + (rng() - 0.5) * amount, p.getY(i) + (rng() - 0.5) * amount, p.getZ(i) + (rng() - 0.5) * amount);
+  }
+  return g;
+}
+
+class Batcher {
+  private parts = new Map<string, THREE.BufferGeometry[]>();
+  add(key: string, g: THREE.BufferGeometry) {
+    if (!this.parts.has(key)) this.parts.set(key, []);
+    this.parts.get(key)!.push(norm(g));
+  }
+  build(materials: Record<string, THREE.Material>, opts: { shadow?: string[]; receive?: string[] } = {}) {
+    const group = new THREE.Group();
+    for (const [key, list] of this.parts) {
+      const merged = mergeGeometries(list, false);
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, materials[key]);
+      mesh.castShadow = opts.shadow?.includes(key) ?? false;
+      mesh.receiveShadow = opts.receive?.includes(key) ?? true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+    return group;
+  }
+}
+
+/* ---------- props ---------- */
+
+const C = (h: string) => new THREE.Color(h);
+
+function pineGeo(rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(paint(at(new THREE.CylinderGeometry(0.12, 0.2, 1.6, 6), 0, 0.8, 0), "#5b3a22"));
+  const tiers = 4;
+  for (let i = 0; i < tiers; i++) {
+    const r = 1.5 - i * 0.3, h = 2.0 - i * 0.2, y = 1.4 + i * 1.05;
+    const cone = jitter(new THREE.ConeGeometry(r, h, 9, 2), 0.12, rng);
+    const dark = C("#1f4a2c"), light = C("#3f7a3a");
+    parts.push(paint(at(cone, 0, y + h / 2, 0, rng() * 3), (yy) => dark.clone().lerp(light, THREE.MathUtils.clamp((yy - y) / h + 0.1, 0, 1))));
+  }
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function birchGeo(rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.09, 0.15, 5, 7, 14);
+  const bands = Array.from({ length: 15 }, () => rng());
+  parts.push(paint(at(trunk, 0, 2.5, 0), (y) => {
+    const b = bands[Math.floor(THREE.MathUtils.clamp(y / 5, 0, 0.999) * 15)];
+    return b > 0.72 ? C("#2b2622") : C("#ece8df").multiplyScalar(0.9 + b * 0.1);
+  }));
+  const leaf = [C("#7fb83c"), C("#97c94a"), C("#6aa232")];
+  for (let i = 0; i < 6; i++) {
+    const s = 0.9 + rng() * 0.7;
+    const g = jitter(new THREE.IcosahedronGeometry(1, 1), 0.25, rng);
+    const col = leaf[i % 3];
+    parts.push(paint(at(g, (rng() - 0.5) * 1.6, 4.2 + rng() * 2.2, (rng() - 0.5) * 1.6, 0, [s, s * 0.85, s]), (y) => col.clone().multiplyScalar(0.8 + 0.25 * THREE.MathUtils.clamp((y - 4) / 3, 0, 1))));
+  }
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function bushGeo(rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const s = 0.45 + rng() * 0.4;
+    parts.push(paint(at(jitter(new THREE.IcosahedronGeometry(1, 1), 0.2, rng), (rng() - 0.5) * 1.0, s * 0.7, (rng() - 0.5) * 0.8, 0, s), (y) => C("#2f6b2a").lerp(C("#5d9a3a"), THREE.MathUtils.clamp(y, 0, 1))));
+  }
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function sunflowerGeo(rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  const h = 1.3 + rng() * 0.5;
+  parts.push(paint(at(new THREE.CylinderGeometry(0.03, 0.045, h, 5), 0, h / 2, 0), "#4f7f2a"));
+  for (const side of [-1, 1]) parts.push(paint(at(new THREE.SphereGeometry(0.2, 6, 4), side * 0.16, h * 0.5, 0, 0, [1, 0.12, 0.55], 0, side * 0.5), "#4b8a2c"));
+  const head = new THREE.Group();
+  const yk = h + 0.05;
+  const petals: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    petals.push(paint(at(new THREE.SphereGeometry(0.1, 6, 4), Math.cos(a) * 0.24, Math.sin(a) * 0.24, 0, 0, [1.55, 0.6, 0.25], 0, a), i % 2 ? "#ffc21a" : "#ffb000"));
+  }
+  petals.push(paint(at(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 14), 0, 0, 0.03, 0, 1, Math.PI / 2), "#5a3216"));
+  head.position.set(0, yk, 0);
+  const tilt = new THREE.Matrix4().makeRotationX(-0.25).setPosition(0, yk, 0.04);
+  for (const p of petals) parts.push(p.applyMatrix4(tilt));
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function flowerGeo(kind: "daisy" | "lupine" | "poppy", rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  const h = kind === "lupine" ? 0.7 + rng() * 0.3 : 0.35 + rng() * 0.2;
+  parts.push(paint(at(new THREE.CylinderGeometry(0.012, 0.015, h, 4), 0, h / 2, 0), "#4d8a2c"));
+  if (kind === "lupine") {
+    parts.push(paint(at(jitter(new THREE.ConeGeometry(0.07, 0.38, 6, 4), 0.02, rng), 0, h + 0.15, 0), (y) => C("#6b4cc9").lerp(C("#b79cf2"), THREE.MathUtils.clamp((y - h) / 0.4, 0, 1))));
+  } else {
+    const col = kind === "daisy" ? "#ffffff" : "#e8392f";
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      parts.push(paint(at(new THREE.SphereGeometry(0.035, 5, 3), Math.cos(a) * 0.05, h, Math.sin(a) * 0.05, -a, [1.6, 0.3, 0.7]), col));
+    }
+    parts.push(paint(at(new THREE.SphereGeometry(0.03, 6, 4), 0, h + 0.01, 0), kind === "daisy" ? "#f5c400" : "#2a1a12"));
+  }
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function grassClumpGeo(rng: Rng) {
+  const parts: THREE.BufferGeometry[] = [];
+  const base = C("#3f7a25"), tip = C("#a9d35c");
+  for (let i = 0; i < 7; i++) {
+    const h = 0.28 + rng() * 0.35, w = 0.035 + rng() * 0.02;
+    const g = new THREE.BufferGeometry();
+    const bend = (rng() - 0.5) * 0.25;
+    const v: number[] = [];
+    const segs = 3;
+    for (let s = 0; s < segs; s++) {
+      const y0 = (s / segs) * h, y1 = ((s + 1) / segs) * h;
+      const w0 = w * (1 - s / segs), w1 = w * (1 - (s + 1) / segs);
+      const b0 = bend * (s / segs) ** 2, b1 = bend * ((s + 1) / segs) ** 2;
+      v.push(-w0, y0, b0, w0, y0, b0, -w1, y1, b1, w0, y0, b0, w1, y1, b1, -w1, y1, b1);
+    }
+    g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    paint(g, (y) => base.clone().lerp(tip, THREE.MathUtils.clamp(y / 0.6, 0, 1)));
+    parts.push(at(g, (rng() - 0.5) * 0.25, 0, (rng() - 0.5) * 0.25, rng() * Math.PI));
+  }
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function fenceSegment() {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(at(new THREE.BoxGeometry(0.14, 1.15, 0.14), 0, 0.57, 0, 0.05));
+  parts.push(at(new THREE.ConeGeometry(0.11, 0.16, 4), 0, 1.22, 0, Math.PI / 4));
+  for (const y of [0.45, 0.88]) parts.push(at(new THREE.BoxGeometry(0.06, 0.12, 2.42), 0.04, y, -1.2));
+  return mergeGeometries(parts.map(norm))!;
+}
+
+function stoneGeo(rng: Rng) {
+  const g = jitter(new THREE.DodecahedronGeometry(1, 0), 0.25, rng);
+  const shade = 0.75 + rng() * 0.25;
+  return paint(g, C("#9b968c").multiplyScalar(shade));
+}
+
+/* ---------- house (izba) ---------- */
+
+function addHouse(b: Batcher, x: number, z: number, ry: number, rng: Rng) {
+  const M = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(1, 1, 1));
+  const put = (key: string, g: THREE.BufferGeometry) => b.add(key, g.applyMatrix4(M));
+  const W = 6.5, D = 5.5, H = 3.2;
+  // stone foundation
+  put("stone", paint(at(new THREE.BoxGeometry(W + 0.3, 0.5, D + 0.3), 0, 0.25, 0), "#8f8a80"));
+  // log walls, UV scaled so logs stay ~0.32m tall
+  const walls = at(new THREE.BoxGeometry(W, H, D), 0, 0.5 + H / 2, 0);
+  const uv = walls.getAttribute("uv");
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3, uv.getY(i) * (H / 0.32 / 8));
+  put("log", walls);
+  // gable roof, ridge along X, front faces +Z (towards the road)
+  const roofH = 2.3, over = 0.6;
+  const shape = new THREE.Shape();
+  shape.moveTo(-D / 2 - over, 0); shape.lineTo(0, roofH); shape.lineTo(D / 2 + over, 0);
+  shape.lineTo(D / 2 + over - 0.25, 0); shape.lineTo(0, roofH - 0.25); shape.lineTo(-D / 2 - over + 0.25, 0); shape.closePath();
+  const roof = new THREE.ExtrudeGeometry(shape, { depth: W + 0.9, bevelEnabled: false });
+  roof.translate(0, 0, -(W + 0.9) / 2);
+  roof.rotateY(Math.PI / 2);
+  put("roof", at(roof, 0, 0.5 + H, 0));
+  // gable fill (wood)
+  const gable = new THREE.Shape();
+  gable.moveTo(-D / 2, 0); gable.lineTo(0, roofH - 0.2); gable.lineTo(D / 2, 0); gable.closePath();
+  for (const sx of [-1, 1]) {
+    const g = new THREE.ShapeGeometry(gable); g.rotateY(Math.PI / 2 * sx);
+    put("log", at(g, sx * (W / 2 + 0.01), 0.5 + H, 0));
+  }
+  // front windows with carved frames (nalichniki)
+  const trim = "#f4f1e8", blue = "#2f6fb8";
+  for (const wx of [-1.6, 1.6]) {
+    const zf = D / 2 + 0.02, wy = 2.0;
+    put("glass", at(new THREE.PlaneGeometry(0.9, 1.1), wx, wy, zf + 0.01));
+    put("trim", paint(at(new THREE.BoxGeometry(1.25, 0.12, 0.1), wx, wy - 0.62, zf + 0.05), trim));
+    put("trim", paint(at(new THREE.BoxGeometry(0.12, 1.35, 0.1), wx - 0.56, wy, zf + 0.05), trim));
+    put("trim", paint(at(new THREE.BoxGeometry(0.12, 1.35, 0.1), wx + 0.56, wy, zf + 0.05), trim));
+    put("trim", paint(at(new THREE.BoxGeometry(0.06, 1.1, 0.06), wx, wy, zf + 0.04), trim));
+    // kokoshnik top
+    const k = new THREE.Shape(); k.moveTo(-0.72, 0); k.quadraticCurveTo(0, 0.75, 0.72, 0); k.closePath();
+    put("trim", paint(at(new THREE.ExtrudeGeometry(k, { depth: 0.1, bevelEnabled: false }), wx, wy + 0.62, zf + 0.02), blue));
+    put("trim", paint(at(new THREE.BoxGeometry(1.4, 0.1, 0.14), wx, wy + 0.62, zf + 0.07), trim));
+    // shutters
+    for (const s of [-1, 1]) put("trim", paint(at(new THREE.BoxGeometry(0.42, 1.12, 0.06), wx + s * 0.86, wy, zf + 0.04), blue));
+    // window box with flowers
+    put("wood", at(new THREE.BoxGeometry(1.1, 0.18, 0.25), wx, wy - 0.78, zf + 0.15));
+    for (let f = 0; f < 5; f++) put("plants", paint(at(new THREE.SphereGeometry(0.09, 6, 4), wx - 0.4 + f * 0.2, wy - 0.62, zf + 0.15), ["#e8392f", "#ffd23f", "#f2f2f2", "#d94fa8"][Math.floor(rng() * 4)]));
+  }
+  // chimney + gable window
+  put("stone", paint(at(new THREE.BoxGeometry(0.6, 1.6, 0.6), 1.4, 0.5 + H + 1.4, -0.6), "#a49c8f"));
+  put("glass", at(new THREE.CircleGeometry(0.32, 16), 0, 0.5 + H + 0.9, D / 2 + 0.03 - 0.0));
+  put("trim", paint(at(new THREE.TorusGeometry(0.36, 0.06, 6, 16), 0, 0.5 + H + 0.9, D / 2 + 0.06), trim));
+  // ridge carving
+  put("wood", at(new THREE.BoxGeometry(0.16, 0.16, W + 1.2), 0, 0.5 + H + roofH - 0.05, 0, Math.PI / 2));
+}
+
+/* ---------- sky & backdrop ---------- */
+
+function makeSky() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { sunDir: { value: new THREE.Vector3(0.45, 0.42, -0.78).normalize() } },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `
+      varying vec3 vDir; uniform vec3 sunDir;
+      void main(){
+        float h = vDir.y;
+        vec3 top = vec3(0.13,0.42,0.86);
+        vec3 mid = vec3(0.42,0.68,0.95);
+        vec3 hor = vec3(0.86,0.93,0.98);
+        vec3 col = mix(hor, mid, smoothstep(0.0, 0.18, h));
+        col = mix(col, top, smoothstep(0.18, 0.75, h));
+        col = mix(col, vec3(0.78,0.86,0.9), smoothstep(0.0,-0.1,h));
+        float s = max(dot(vDir, sunDir), 0.0);
+        col += vec3(1.0,0.86,0.6) * pow(s, 12.0) * 0.35 + vec3(1.0,0.95,0.85) * pow(s, 400.0) * 2.0;
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), mat);
+  m.renderOrder = -10;
+  return m;
+}
+
+function ridge(rng: Rng, opts: { z: number; width: number; height: number; base: number; seg: number; colors: [string, string, string]; snow: number; haze: number; depth: number }) {
+  const { width, seg } = opts;
+  const freqs = Array.from({ length: 5 }, (_, i) => ({ f: (0.004 + rng() * 0.004) * (i + 1) ** 1.35, p: rng() * 10, a: 1 / (i + 1) ** 1.2 }));
+  const heightAt = (x: number) => {
+    let h = 0;
+    for (const q of freqs) h += Math.sin(x * q.f + q.p) * q.a;
+    return opts.base + (h * 0.5 + 0.6) * opts.height;
+  };
+  const rows = 8;
+  const g = new THREE.PlaneGeometry(width, 1, seg, rows);
+  const pos = g.getAttribute("position");
+  const cols = new Float32Array(pos.count * 3);
+  const [low, rock, snow] = opts.colors.map((c) => C(c));
+  const hazeCol = C("#bcd3ea");
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const v = pos.getY(i) + 0.5; // 0 bottom .. 1 top
+    const top = heightAt(x);
+    const y = -10 + v * (top + 10);
+    const zz = opts.z - (1 - v) * opts.depth * -1 + Math.sin(x * 0.05) * 6 * (1 - v);
+    pos.setXYZ(i, x + (rng() - 0.5) * 3 * (1 - v), y + (v > 0 && v < 1 ? (rng() - 0.5) * 6 : 0), zz + v * -opts.depth);
+    const t = y / (opts.base + opts.height);
+    let c = low.clone().lerp(rock, THREE.MathUtils.smoothstep(t, 0.25, 0.65));
+    if (y > opts.snow + Math.sin(x * 0.08) * 12 + (rng() - 0.5) * 8) c = snow.clone();
+    c.lerp(hazeCol, opts.haze);
+    cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, fog: false, flatShading: true }));
+  return m;
+}
+
+/* ---------- wind material ---------- */
+
+export const windUniforms = { uTime: { value: 0 } };
+
+function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, from: number) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...base });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = windUniforms.uTime;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uTime;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        float hgt = max(position.y - ${from.toFixed(2)}, 0.0);
+        float w = sin(uTime * 1.7 + position.x * 0.35 + position.z * 0.22) + 0.5 * sin(uTime * 3.1 + position.z * 0.9);
+        transformed.x += w * hgt * hgt * ${amp.toFixed(3)};
+        transformed.z += w * hgt * hgt * ${(amp * 0.6).toFixed(3)};`);
+  };
+  return m;
+}
+
+/* ---------- world ---------- */
+
+export interface WorldQuality { grass: number; flowers: number }
+
+export class World {
+  readonly root = new THREE.Group();
+  readonly scrolling = new THREE.Group();
+  private stripTextures: { tex: THREE.Texture; metersPerRepeat: number }[] = [];
+  private laneLines: THREE.Mesh[] = [];
+  private clouds: THREE.Sprite[] = [];
+  readonly sky: THREE.Mesh;
+  scroll = 0;
+
+  constructor(private quality: WorldQuality) {
+    this.sky = makeSky();
+    this.root.add(this.sky, this.scrolling);
+    this.buildGround();
+    this.buildBackdrop();
+    this.buildTiles();
+    this.setLanes(2);
+  }
+
+  private strip(width: number, x: number, y: number, tex: THREE.Texture, metersPerRepeat: number, opts: THREE.MeshStandardMaterialParameters = {}) {
+    const len = 520;
+    tex.repeat.set(width / metersPerRepeat, len / metersPerRepeat);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, len), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, ...opts }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y, -len / 2 + 40);
+    m.receiveShadow = true;
+    this.root.add(m);
+    this.stripTextures.push({ tex, metersPerRepeat });
+    return m;
+  }
+
+  private buildGround() {
+    this.strip(2 * ROAD_HALF, 0, 0.0, T.asphaltTexture(), 6, { roughness: 0.88 });
+    this.strip(1.2, -(ROAD_HALF + 0.6), 0.005, T.gravelTexture(), 2.5);
+    this.strip(1.2, ROAD_HALF + 0.6, 0.005, T.gravelTexture(), 2.5);
+    for (const s of [-1, 1]) this.strip(400, s * (ROAD_HALF + 1.2 + 200), -0.02, T.grassTexture(), 9, { color: "#cfe8b0" });
+    // solid edge lines
+    for (const s of [-1, 1]) {
+      const t = T.lineTexture(false);
+      this.strip(0.18, s * (ROAD_HALF - 0.25), 0.012, t, 4, { transparent: true, roughness: 0.6 }).material;
+    }
+  }
+
+  setLanes(n: number) {
+    for (const l of this.laneLines) { this.root.remove(l); l.geometry.dispose(); }
+    this.laneLines = [];
+    this.stripTextures = this.stripTextures.filter((s) => !(s.tex.userData.lane));
+    const xs = n === 3 ? [-1.43, 1.43] : [0];
+    for (const x of xs) {
+      const t = T.lineTexture(true);
+      t.userData.lane = true;
+      const m = this.strip(0.16, x, 0.012, t, 6, { transparent: true, roughness: 0.6 });
+      this.laneLines.push(m);
+    }
+  }
+
+  private buildBackdrop() {
+    const rng = mulberry32(77);
+    this.root.add(ridge(rng, { z: -560, width: 2200, height: 230, base: 40, seg: 260, colors: ["#5f7f8f", "#7d8ea3", "#f4f8fc"], snow: 175, haze: 0.38, depth: 60 }));
+    this.root.add(ridge(rng, { z: -430, width: 1800, height: 120, base: 10, seg: 200, colors: ["#3f7b46", "#6f8a6a", "#eef4f8"], snow: 120, haze: 0.22, depth: 40 }));
+    this.root.add(ridge(rng, { z: -300, width: 1400, height: 45, base: 0, seg: 160, colors: ["#3d7a37", "#4f8a3c", "#6b9a4a"], snow: 999, haze: 0.08, depth: 30 }));
+    // side hills so a wide screen never sees the edge of the world
+    for (const s of [-1, 1]) {
+      const h = ridge(rng, { z: 0, width: 600, height: 40, base: 5, seg: 80, colors: ["#3d7a37", "#55893c", "#6b9a4a"], snow: 999, haze: 0.1, depth: 30 });
+      h.rotation.y = s * Math.PI / 2;
+      h.position.set(s * 230, 0, -150);
+      this.root.add(h);
+    }
+    for (let i = 0; i < 9; i++) {
+      const mat = new THREE.SpriteMaterial({ map: T.cloudTexture(100 + i), fog: false, depthWrite: false, transparent: true, opacity: 0.92 });
+      const s = new THREE.Sprite(mat);
+      const w = 160 + rng() * 140;
+      s.scale.set(w, w / 2, 1);
+      s.position.set(-500 + rng() * 1000, 150 + rng() * 140, -620 - rng() * 120);
+      this.clouds.push(s);
+      this.root.add(s);
+    }
+  }
+
+  private buildTiles() {
+    const rng = mulberry32(2024);
+    const b = new Batcher();
+    const pines = Array.from({ length: 4 }, () => pineGeo(rng));
+    const birches = Array.from({ length: 3 }, () => birchGeo(rng));
+    const bushes = Array.from({ length: 3 }, () => bushGeo(rng));
+    const suns = Array.from({ length: 3 }, () => sunflowerGeo(rng));
+    const flowers = [flowerGeo("daisy", rng), flowerGeo("lupine", rng), flowerGeo("poppy", rng), flowerGeo("daisy", rng)];
+    const grass = Array.from({ length: 3 }, () => grassClumpGeo(rng));
+    const fence = fenceSegment();
+    const stones = Array.from({ length: 4 }, () => stoneGeo(rng));
+
+    for (const copy of COPIES) {
+      const r = mulberry32(99); // identical content in every copy → seamless loop
+      const z0 = copy * TILE;
+      const Z = () => z0 - r() * TILE;
+      const side = () => (r() < 0.5 ? -1 : 1);
+      // fences: left full, right with gaps
+      for (const s of [-1, 1]) {
+        for (let z = 0; z < TILE; z += 2.4) {
+          if (s === 1 && ((z > 30 && z < 44) || z > 84)) continue;
+          b.add("wood", at(fence, s * (ROAD_HALF + 1.35), 0, z0 - z));
+        }
+      }
+      // stone wall on the right
+      for (let z = 31; z < 44; z += 0.55) {
+        for (let y = 0; y < 3; y++) b.add("vc", at(stones[(Math.floor(z * 3) + y) % 4], ROAD_HALF + 1.55, 0.18 + y * 0.3, z0 - z, r() * 6, [0.32, 0.2, 0.3]));
+      }
+      // houses
+      addHouse(b, 15.5, z0 - 20, -Math.PI / 2 + 0.25, r);
+      addHouse(b, -17, z0 - 64, Math.PI / 2 - 0.2, r);
+      addHouse(b, 24, z0 - 78, -Math.PI / 2 + 0.1, r);
+      // signpost
+      {
+        const sx = -(ROAD_HALF + 0.9), sz = z0 - 52;
+        b.add("wood", at(new THREE.BoxGeometry(0.16, 2.9, 0.16), sx, 1.45, sz));
+        ["s0", "s1", "s2"].forEach((k, i) => {
+          const g = new THREE.BoxGeometry(1.7, 0.42, 0.07);
+          b.add(k, at(g, sx + 0.55, 2.5 - i * 0.55, sz, 0.35 - i * 0.12));
+        });
+      }
+      // trees
+      for (let i = 0; i < 46; i++) {
+        const s = side(), x = s * (8 + Math.pow(r(), 1.3) * 45), z = Z();
+        if (Math.abs(x) < 26 && ((x > 0 && Math.abs(z - (z0 - 20)) < 7) || (x < 0 && Math.abs(z - (z0 - 64)) < 7) || (x > 0 && Math.abs(z - (z0 - 78)) < 8))) continue;
+        b.add("trees", at(pines[i % 4], x, 0, z, r() * 6, 0.75 + r() * 0.9));
+      }
+      for (let i = 0; i < 16; i++) {
+        const s = side(), x = s * (7.2 + r() * 14), z = Z();
+        b.add("trees", at(birches[i % 3], x, 0, z, r() * 6, 0.8 + r() * 0.5));
+      }
+      for (let i = 0; i < 26; i++) {
+        const s = side();
+        b.add("plants", at(bushes[i % 3], s * (6.4 + r() * 10), 0, Z(), r() * 6, 0.7 + r() * 0.6));
+      }
+      for (let i = 0; i < 4; i++) b.add("vc", at(stones[i], side() * (7 + r() * 8), 0.2, Z(), r() * 6, [0.7 + r(), 0.5, 0.6 + r() * 0.5]));
+      // sunflowers in clusters along the right fence & near houses
+      for (let c = 0; c < 5; c++) {
+        const s = c % 2 ? 1 : -1, cz = Z();
+        for (let i = 0; i < 7; i++) b.add("plants", at(suns[i % 3], s * (ROAD_HALF + 1.9 + r() * 1.6), 0, cz - r() * 4, (s > 0 ? -0.3 : 0.3) + (r() - 0.5) * 0.6, 0.85 + r() * 0.3));
+      }
+      // small flowers & grass
+      const nf = this.quality.flowers;
+      for (let i = 0; i < nf; i++) {
+        const s = side(), x = s * (ROAD_HALF + 1.6 + Math.pow(r(), 1.8) * 16);
+        b.add("plants", at(flowers[i % 4], x, 0, Z(), r() * 6, 0.8 + r() * 0.6));
+      }
+      const ng = this.quality.grass;
+      for (let i = 0; i < ng; i++) {
+        const s = side(), x = s * (ROAD_HALF + 1.25 + Math.pow(r(), 1.6) * 22);
+        b.add("grass", at(grass[i % 3], x, 0, Z(), r() * 6, 0.8 + r() * 0.9));
+      }
+    }
+
+    const wood = new THREE.MeshStandardMaterial({ map: T.woodTexture(), roughness: 0.85, vertexColors: true });
+    const sign = (t: string) => new THREE.MeshStandardMaterial({ map: T.signTexture(t), roughness: 0.8, vertexColors: true });
+    const mats: Record<string, THREE.Material> = {
+      vc: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
+      wood,
+      trees: windMaterial({}, 0.0012, 2),
+      plants: windMaterial({}, 0.05, 0.1),
+      grass: windMaterial({ side: THREE.DoubleSide }, 0.35, 0),
+      log: new THREE.MeshStandardMaterial({ map: T.logWallTexture(), roughness: 0.85, vertexColors: true }),
+      roof: new THREE.MeshStandardMaterial({ map: T.roofTexture(), roughness: 0.8, vertexColors: true }),
+      trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
+      stone: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }),
+      glass: new THREE.MeshStandardMaterial({ color: "#1d3c5e", roughness: 0.15, metalness: 0.3, emissive: "#0e2238", vertexColors: true }),
+      s0: sign("АЛТАЙ"), s1: sign("СЛОВА"), s2: sign("ПРИКЛЮЧЕНИЯ"),
+    };
+    (mats.roof as THREE.MeshStandardMaterial).map!.repeat.set(1.5, 1.5);
+    const tiles = b.build(mats, { shadow: ["wood", "trees", "plants", "log", "roof", "vc", "stone", "s0", "s1", "s2", "trim"] });
+    this.scrolling.add(tiles);
+  }
+
+  /** advance the world towards the runner by `d` meters */
+  advance(d: number, time: number) {
+    this.scroll += d;
+    this.scrolling.position.z = this.scroll % TILE;
+    for (const s of this.stripTextures) s.tex.offset.y = this.scroll / s.metersPerRepeat;
+    windUniforms.uTime.value = time;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      c.position.x += 0.6 * (1 + (i % 3) * 0.3) * 0.016;
+      if (c.position.x > 600) c.position.x = -600;
+    }
+  }
+}

@@ -1,0 +1,103 @@
+import type { Lang } from "./types";
+
+const ru = {
+  title: "СЛОВОБЕГ",
+  subtitle: "Английские слова для детей",
+  subtitleRev: "Русские слова на бегу",
+  hello: "Привет!\nГотов бежать?",
+  chooseLevel: "Выбери уровень",
+  easy: "Лёгкий", medium: "Средний", hard: "Сложный",
+  easyHint: "2 ворот · 10 секунд", mediumHint: "2 ворот · 8 секунд · быстрее", hardHint: "3 ворот · 7 секунд · очень быстро",
+  play: "ИГРАТЬ",
+  lessons: "Уроки", records: "Рекорды", parents: "Для родителей",
+  daily: "Награда\nдня", leaderboard: "Мои\nрекорды",
+  correctN: (n: number) => `${n} ${plural(n, "правильный", "правильных", "правильных")}`,
+  sec: "с",
+  promptRuEn: "Как это по-английски?",
+  promptEnRu: "Как это по-русски?",
+  hint: "Выбери правильный перевод",
+  hintSwipe: "Свайп или кнопки — выбери ворота",
+  timeout: "Время вышло",
+  great: ["Отлично!", "Супер!", "Точно!", "Молодец!", "Вот это да!"],
+  oops: "Почти! Правильно:",
+  pause: "Пауза", resume: "Продолжить", toMenu: "В меню",
+  results: "Финиш!",
+  resultLine: (c: number) => `${c} из 10 правильно`,
+  again: "Ещё раз", toLessons: "К урокам", nextLevel: "Попробуй уровень сложнее!",
+  words: "Слова забега",
+  likeQ: "Понравилось?",
+  settings: "Настройки",
+  sound: "Звуки", music: "Музыка", voice: "Озвучка слов",
+  lang: "Язык меню", direction: "Направление", dirRuEn: "Русский → English", dirEnRu: "English → Русский",
+  quality: "Графика", qAuto: "Авто", qLow: "Низкая", qMedium: "Средняя", qHigh: "Высокая",
+  reduced: "Меньше движения",
+  on: "Вкл", off: "Выкл", close: "Закрыть",
+  holdToOpen: "Удерживай 2 секунды, чтобы открыть",
+  stats: "Статистика", runs: "Забегов", accuracy: "Точность", answers: "Ответов", hardWords: "Трудные слова", fps: "Средний FPS",
+  export: "Скачать данные (JSON)", reset: "Сбросить прогресс", resetConfirm: "Точно стереть весь прогресс?",
+  privacy: "Без аккаунта и рекламы. Данные остаются в этом браузере.",
+  dailyTitle: "Награда дня", dailyClaim: "Забрать", dailyDone: "Сегодня награда уже получена. Возвращайся завтра!",
+  dailyGot: "Новый цвет рюкзака!", style: "Стиль рюкзака",
+  bestScore: "Лучший результат", totalStars: "Всего звёзд", streak: "Лучшая серия", totalRuns: "Всего забегов",
+  loading: "Загружаем мир…", noWebgl: "Браузер не поддерживает 3D — включён упрощённый режим.",
+  rotate: "Поверни телефон вертикально",
+  continueRun: "Продолжить", locked: "Скоро",
+  level: "Уровень",
+};
+
+type Dict = typeof ru;
+
+const en: Dict = {
+  title: "WORD RUNNER",
+  subtitle: "Learn English words on the run",
+  subtitleRev: "Learn Russian words on the run",
+  hello: "Hi there!\nReady to run?",
+  chooseLevel: "Choose a level",
+  easy: "Easy", medium: "Medium", hard: "Hard",
+  easyHint: "2 gates · 10 seconds", mediumHint: "2 gates · 8 seconds · faster", hardHint: "3 gates · 7 seconds · very fast",
+  play: "PLAY",
+  lessons: "Lessons", records: "Records", parents: "For parents",
+  daily: "Daily\nreward", leaderboard: "My\nrecords",
+  correctN: (n: number) => `${n} correct`,
+  sec: "s",
+  promptRuEn: "What is it in English?",
+  promptEnRu: "What is it in Russian?",
+  hint: "Pick the right translation",
+  hintSwipe: "Swipe or use the buttons",
+  timeout: "Time is up",
+  great: ["Great!", "Super!", "Exactly!", "Well done!", "Wow!"],
+  oops: "Almost! The answer is:",
+  pause: "Paused", resume: "Resume", toMenu: "Menu",
+  results: "Finish!",
+  resultLine: (c: number) => `${c} of 10 correct`,
+  again: "Run again", toLessons: "Lessons", nextLevel: "Try a harder level!",
+  words: "Words in this run",
+  likeQ: "Did you like it?",
+  settings: "Settings",
+  sound: "Sounds", music: "Music", voice: "Word voice",
+  lang: "Menu language", direction: "Direction", dirRuEn: "Russian → English", dirEnRu: "English → Russian",
+  quality: "Graphics", qAuto: "Auto", qLow: "Low", qMedium: "Medium", qHigh: "High",
+  reduced: "Reduce motion",
+  on: "On", off: "Off", close: "Close",
+  holdToOpen: "Hold for 2 seconds to open",
+  stats: "Statistics", runs: "Runs", accuracy: "Accuracy", answers: "Answers", hardWords: "Tricky words", fps: "Median FPS",
+  export: "Download data (JSON)", reset: "Reset progress", resetConfirm: "Erase all progress?",
+  privacy: "No account, no ads. Data stays in this browser.",
+  dailyTitle: "Daily reward", dailyClaim: "Claim", dailyDone: "You already got today's reward. Come back tomorrow!",
+  dailyGot: "New backpack colour!", style: "Backpack style",
+  bestScore: "Best score", totalStars: "Total stars", streak: "Best streak", totalRuns: "Total runs",
+  loading: "Loading the world…", noWebgl: "No 3D support — simplified mode is on.",
+  rotate: "Turn your phone upright",
+  continueRun: "Continue", locked: "Soon",
+  level: "Level",
+};
+
+function plural(n: number, one: string, few: string, many: string) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+export const DICTS: Record<Lang, Dict> = { ru, en };
+export type { Dict };
