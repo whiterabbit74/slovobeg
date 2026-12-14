@@ -404,7 +404,7 @@ function spawnGate() {
   moved = false;
   lastTickSec = 99;
   remainT = cfg.answerTime;
-  lane = null; // every gate needs a fresh, active choice: standing still is never an answer
+  lane = null; // no input yet for this gate; the runner keeps his lane, and that lane is the answer
   if (stage) stage.spawnRow(cfg.speed * cfg.answerTime);
   else fallbackZ = -cfg.speed * cfg.answerTime;
   updatePrompt();
@@ -438,7 +438,9 @@ function markCtrls(side: number | null, cls: "on" | "good" | "bad" | null) {
 function resolve() {
   if (!run) return;
   const q = run.questions[run.index];
-  const chosen = moved ? lane : null;
+  // the answer is the gate the runner actually runs through; staying in the right lane is a right answer.
+  // Camping gives no edge: correct lanes are balanced across the run (balancedLanes, at most 2 in a row).
+  const chosen = heroLane;
   const res = answer(run, chosen, rng);
   run = res.run;
   const c = CONCEPTS[q.conceptId];
@@ -451,7 +453,7 @@ function resolve() {
   labels.querySelectorAll<HTMLElement>(".glabel").forEach((el, i) => {
     el.classList.add(i === q.correctLane ? "good" : i === chosen ? "bad" : "dim");
   });
-  if (run.lanes === 2) markCtrls(chosen, chosen === null ? null : chosen === q.correctLane ? "good" : "bad");
+  if (run.lanes === 2) markCtrls(chosen, chosen === q.correctLane ? "good" : "bad");
   if (res.correct) {
     w.correct++; data.records.correct++;
     streak++; bestStreakRun = Math.max(bestStreakRun, streak);
@@ -473,19 +475,13 @@ function resolve() {
     audio.sfx("wrong");
     vibrate(40);
     if (row && stage) {
-      if (chosen !== null) {
-        row.gates[chosen].bump();
-        row.gates[q.correctLane].reveal();
-      } else {
-        // time is up: the gate in front of the runner slams shut, even if it was the right one;
-        // the answer is shown by the label and the toast, so nothing looks "collected"
-        row.gates[heroLane].bump();
-      }
+      row.gates[chosen].bump();
+      row.gates[q.correctLane].reveal();
       stage.hero.stumble();
       if (!data.settings.reducedMotion) stage.kick(0.12);
       stage.speed *= 0.5;
     }
-    toast.innerHTML = `<span>${esc(chosen === null ? t.timeout + "." : t.oops)}</span> ${c.glyph} ${esc(src(c))} — <b>${esc(dst(c))}</b>`;
+    toast.innerHTML = `<span>${esc(t.oops)}</span> ${c.glyph} ${esc(src(c))} — <b>${esc(dst(c))}</b>`;
   }
   toast.className = `toast show ${res.correct ? "good" : "soft"}`;
   setTimeout(() => audio.say(c.id, dstLang()), res.correct ? 150 : 250);
