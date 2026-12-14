@@ -392,6 +392,7 @@ function updatePrompt() {
   $("#p-glyph").textContent = c.glyph;
   $("#h-progress").textContent = `${run.index + 1}/${RUN_LENGTH}`;
   $("#h-correct").textContent = t.correctN(run.correct);
+  audio.preload(q.options, dstLang());
   labels.innerHTML = q.options.map((id, i) => `<button class="glabel" data-lane="${i}" style="opacity:0">${esc(dst(CONCEPTS[id]))}</button>`).join("");
   labelW100 = [...labels.children].map((el) => { (el as HTMLElement).style.fontSize = "100px"; return (el as HTMLElement).offsetWidth; });
 }
@@ -487,7 +488,7 @@ function resolve() {
     toast.innerHTML = `<span>${esc(chosen === null ? t.timeout + "." : t.oops)}</span> ${c.glyph} ${esc(src(c))} — <b>${esc(dst(c))}</b>`;
   }
   toast.className = `toast show ${res.correct ? "good" : "soft"}`;
-  setTimeout(() => audio.speak(dst(c), dstLang()), res.correct ? 150 : 250);
+  setTimeout(() => audio.say(c.id, dstLang()), res.correct ? 150 : 250);
   $("#h-correct").textContent = t.correctN(run.correct);
   phase = "feedback"; phaseT = 0;
   persist();
@@ -660,7 +661,7 @@ document.addEventListener("click", (e) => {
   if (d.tab) { showLessons(Number(d.tab) as Difficulty); return; }
   if (d.pack) { data.daily.selected = d.pack; persist(); applyBackpack(); showStyle(); return; }
   if (d.rate) { data.ratings.push(Number(d.rate)); persist(); el.parentElement!.innerHTML = "💛"; return; }
-  if (d.say) { const c = CONCEPTS[d.say]; audio.speak(dst(c), dstLang()); return; }
+  if (d.say) { audio.say(d.say, dstLang()); return; }
   if (d.choice) {
     const s = data.settings as unknown as Record<string, string>;
     s[d.choice] = d.value!; persist();
@@ -706,7 +707,7 @@ document.addEventListener("pointerdown", () => {
   audio.unlock();
   if (!greeted && screen === "menu") {
     greeted = true;
-    setTimeout(() => { if (screen === "menu") audio.speak(t.hello.replace("\n", " "), data.settings.lang === "ru" ? "ru" : "en", 1); }, 150);
+    setTimeout(() => { if (screen === "menu") audio.say("_hello", data.settings.lang === "ru" ? "ru" : "en"); }, 150);
   }
 }, { capture: true });
 

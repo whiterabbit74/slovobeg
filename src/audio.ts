@@ -1,4 +1,4 @@
-/** Synthesised sounds + soft procedural music + speech. Everything starts after a user gesture. */
+/** Synthesised sounds + soft procedural music + recorded voice clips (ElevenLabs, public/assets/voice). Everything starts after a user gesture. */
 export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -8,15 +8,8 @@ export class Audio {
   sound = true;
   music = true;
   voice = true;
-  private voices: SpeechSynthesisVoice[] = [];
-
-  constructor() {
-    if ("speechSynthesis" in window) {
-      const pick = () => (this.voices = speechSynthesis.getVoices());
-      pick();
-      speechSynthesis.onvoiceschanged = pick;
-    }
-  }
+  private clips = new Map<string, HTMLAudioElement>();
+  private playing: HTMLAudioElement | null = null;
 
   unlock() {
     if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
@@ -106,20 +99,26 @@ export class Audio {
     this.musicTimer = window.setInterval(tick, 60);
   }
 
-  speak(text: string, lang: "en" | "ru", rate = 0.9) {
-    if (!this.voice || !("speechSynthesis" in window)) return;
-    const prefer = lang === "en" ? ["Samantha", "Google US English", "Microsoft Aria", "Daniel", "Karen"] : ["Milena", "Google русский", "Microsoft Svetlana", "Yuri"];
-    const tag = lang === "en" ? "en" : "ru";
-    const candidates = this.voices.filter((v) => v.lang.toLowerCase().startsWith(tag));
-    const voice = prefer.map((p) => candidates.find((v) => v.name.includes(p))).find(Boolean) ?? candidates[0];
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang === "en" ? "en-US" : "ru-RU";
-    if (voice) u.voice = voice;
-    u.rate = rate; u.pitch = lang === "ru" ? 1.25 : 1.05;
-    u.onstart = () => this.duck(true);
-    u.onend = () => this.duck(false);
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+  /** play a recorded clip: `clip` is a concept id or "_hello"; there is no synthetic fallback on purpose */
+  say(clip: string, lang: "en" | "ru") {
+    if (!this.voice) return;
+    const url = `${import.meta.env.BASE_URL}assets/voice/${lang}/${clip}.mp3`;
+    let a = this.clips.get(url);
+    if (!a) { a = new window.Audio(url); a.preload = "auto"; this.clips.set(url, a); }
+    if (this.playing && this.playing !== a) this.playing.pause();
+    this.playing = a;
+    a.currentTime = 0;
+    a.onplay = () => this.duck(true);
+    a.onended = a.onpause = () => this.duck(false);
+    a.play().catch(() => this.duck(false));
+  }
+
+  /** warm the cache for the words of the next question so playback starts instantly */
+  preload(clips: string[], lang: "en" | "ru") {
+    for (const c of clips) {
+      const url = `${import.meta.env.BASE_URL}assets/voice/${lang}/${c}.mp3`;
+      if (!this.clips.has(url)) { const a = new window.Audio(url); a.preload = "auto"; this.clips.set(url, a); }
+    }
   }
 
   dispose() { clearInterval(this.musicTimer); }
