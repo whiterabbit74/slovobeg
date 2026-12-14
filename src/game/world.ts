@@ -562,7 +562,7 @@ export class World {
   readonly root = new THREE.Group();
   readonly scrolling = new THREE.Group();
   private stripTextures: { tex: THREE.Texture; metersPerRepeat: number }[] = [];
-  private laneLines: THREE.Mesh[] = [];
+  private laneLines = new Map<number, THREE.Mesh[]>();
   private clouds: THREE.Sprite[] = [];
   private chunks: Chunk[] = [];
   /** backdrop parts (mountain sections, forest stands) culled against the view by exact boxes */
@@ -576,6 +576,7 @@ export class World {
     this.buildGround();
     this.buildBackdrop();
     this.buildTiles();
+    this.buildLaneLines();
     this.setLanes(2);
   }
 
@@ -588,7 +589,7 @@ export class World {
     m.position.set(x, y, -len / 2 + 40);
     m.receiveShadow = true;
     this.root.add(m);
-    this.stripTextures.push({ tex, metersPerRepeat });
+    if (!this.stripTextures.some((s) => s.tex === tex)) this.stripTextures.push({ tex, metersPerRepeat });
     return m;
   }
 
@@ -604,17 +605,16 @@ export class World {
     }
   }
 
-  setLanes(n: number) {
-    for (const l of this.laneLines) { this.root.remove(l); l.geometry.dispose(); }
-    this.laneLines = [];
-    this.stripTextures = this.stripTextures.filter((s) => !(s.tex.userData.lane));
-    const xs = n === 3 ? [-1.43, 1.43] : [0];
-    for (const x of xs) {
-      const t = T.lineTexture(true);
-      t.userData.lane = true;
-      const m = this.strip(0.18, x, 0.012, t, 6, { transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
-      this.laneLines.push(m);
+  /** dashed lines between lanes, for both layouts, built once; setLanes() only toggles them */
+  private buildLaneLines() {
+    const t = T.lineTexture(true);
+    for (const [n, xs] of [[2, [0]], [3, [-1.43, 1.43]]] as const) {
+      this.laneLines.set(n, xs.map((x) => this.strip(0.18, x, 0.012, t, 6, { transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 })));
     }
+  }
+
+  setLanes(n: number) {
+    for (const [k, lines] of this.laneLines) for (const m of lines) m.visible = k === n;
   }
 
   private buildBackdrop() {
