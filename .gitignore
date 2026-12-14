@@ -3,3 +3,4 @@ node_modules/
 dist/
 *.blend1
 tools/voice/jobs.json
+__pycache__/
