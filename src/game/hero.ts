@@ -288,15 +288,17 @@ export class Hero {
     const rest: Pose = {};
     const wsum = this.weights.idle + this.weights.wave + this.weights.think + this.weights.celebrate + this.weights.ready + this.weights.sad + this.weights.run;
     const nw = (m: HeroMode) => (m === "idle" ? this.weights.idle + this.weights.run : this.weights[m]) / Math.max(wsum, 1e-3);
-    blendInto(rest, this.poseIdle(t), nw("idle"));
-    blendInto(rest, this.poseWave(t), nw("wave"));
-    blendInto(rest, this.poseThink(t), nw("think"));
-    blendInto(rest, this.poseCelebrate(t), nw("celebrate"));
-    blendInto(rest, this.poseReady(t), nw("ready"));
-    blendInto(rest, this.poseSad(t), nw("sad"));
+    // build only the poses that carry weight: most of them are at zero most of the time
+    const mix = (target: Pose, w: number, make: () => Pose) => { if (w > 0.0001) blendInto(target, make(), w); };
+    mix(rest, nw("idle"), () => this.poseIdle(t));
+    mix(rest, nw("wave"), () => this.poseWave(t));
+    mix(rest, nw("think"), () => this.poseThink(t));
+    mix(rest, nw("celebrate"), () => this.poseCelebrate(t));
+    mix(rest, nw("ready"), () => this.poseReady(t));
+    mix(rest, nw("sad"), () => this.poseSad(t));
     const pose: Pose = {};
     blendInto(pose, rest, 1 - L);
-    blendInto(pose, this.poseRun(this.phase, 0.55 + 0.45 * L), L);
+    mix(pose, L, () => this.poseRun(this.phase, 0.55 + 0.45 * L));
 
     // turning on the spot: little stepping feet instead of a frozen spin
     const turning = Math.min(1, Math.abs(this.turnTarget - this.turn) * 4) * (1 - L);
