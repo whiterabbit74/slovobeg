@@ -4,6 +4,8 @@ export class Audio {
   private master!: GainNode;
   private musicGain!: GainNode;
   private musicTimer = 0;
+  /** until this audio time the music is still fading out after being switched off */
+  private fadeUntil = 0;
   private step = 0;
   sound = true;
   music = true;
@@ -67,7 +69,9 @@ export class Audio {
 
   setMusic(on: boolean) {
     this.music = on;
-    if (this.ctx) this.musicGain.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.4);
+    if (!this.ctx) return;
+    this.musicGain.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.4);
+    if (!on) this.fadeUntil = this.ctx.currentTime + 2.5;
   }
 
   duck(on: boolean) {
@@ -84,6 +88,8 @@ export class Audio {
     let next = c.currentTime + 0.1;
     const tick = () => {
       while (next < c.currentTime + 0.3) {
+        // music off and faded out: keep the beat clock running, create no oscillators
+        if (!this.music && next > this.fadeUntil) { next += beat; this.step++; continue; }
         const bar = Math.floor(this.step / 16) % 4, s = this.step % 16;
         const root = 261.63 * Math.pow(2, prog[bar] / 12);
         if (s % 8 === 0) this.tone(root / 2, next, beat * 7, "sine", 0.22, this.musicGain);
