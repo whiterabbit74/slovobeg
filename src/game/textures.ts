@@ -180,3 +180,54 @@ export function signTexture(text: string) {
   x.fillText(text, 230, 68);
   return tex(c, false);
 }
+
+/** a cluster of leaves on transparent background, for the cards that make up deciduous crowns */
+export function leafClusterTexture() {
+  const [c, x] = canvas(256, 256);
+  const r = mulberry32(31);
+  const greens = ["#4f8f2c", "#5f9f33", "#6fae3a", "#83bf45", "#97cc52", "#3f7a26"];
+  for (let i = 0; i < 95; i++) {
+    // leaves fill a soft disc, denser in the middle; outer leaves give the ragged edge
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 100;
+    const px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d;
+    const len = 20 + r() * 16, wid = len * (0.42 + r() * 0.12);
+    x.save(); x.translate(px, py); x.rotate(r() * Math.PI * 2);
+    x.fillStyle = greens[Math.floor(r() * greens.length)];
+    x.beginPath(); x.moveTo(-len / 2, 0);
+    x.quadraticCurveTo(0, -wid, len / 2, 0); x.quadraticCurveTo(0, wid, -len / 2, 0); x.fill();
+    x.strokeStyle = "rgba(30,60,15,0.35)"; x.lineWidth = 1.2;
+    x.beginPath(); x.moveTo(-len / 2, 0); x.lineTo(len / 2, 0); x.stroke();
+    x.restore();
+  }
+  const t = tex(c, false);
+  t.anisotropy = 4;
+  return t;
+}
+
+/** a spruce frond pointing right (+u): stem in the middle, needles angled toward the tip, tapering */
+export function needleTexture() {
+  const [c, x] = canvas(256, 128);
+  const r = mulberry32(57);
+  const cols = ["#1c4a2a", "#245a32", "#2f6a3a", "#3d7d42", "#4f9049"];
+  x.lineCap = "round";
+  const twig = (x0: number, y0: number, len: number, ang: number, w: number, n: number) => {
+    const ex = x0 + Math.cos(ang) * len, ey = y0 + Math.sin(ang) * len;
+    x.strokeStyle = "#3a2a1a"; x.lineWidth = w; x.beginPath(); x.moveTo(x0, y0); x.lineTo(ex, ey); x.stroke();
+    for (let i = 0; i < n; i++) {
+      const t = i / n, px = x0 + (ex - x0) * t, py = y0 + (ey - y0) * t;
+      const nl = (1 - t * 0.6) * (len * 0.22 + 6);
+      for (const s of [-1, 1]) {
+        const na = ang + s * (0.9 + r() * 0.3);
+        x.strokeStyle = cols[Math.min(cols.length - 1, Math.floor(t * 2.5 + r() * 2.5))];
+        x.lineWidth = 2 + r() * 1.2;
+        x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(na) * nl, py + Math.sin(na) * nl); x.stroke();
+      }
+    }
+  };
+  twig(4, 64, 246, 0, 3, 60);
+  for (let i = 0; i < 9; i++) {
+    const t = 0.1 + i * 0.09, s = i % 2 ? 1 : -1;
+    twig(4 + t * 240, 64, (1 - t) * 70 + 14, s * (0.55 + r() * 0.2), 1.5, 14);
+  }
+  return tex(c, false);
+}

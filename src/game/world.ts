@@ -55,6 +55,29 @@ function jitter(g: THREE.BufferGeometry, amount: number, rng: Rng) {
   return g;
 }
 
+/** colour by local position (paint() only sees y) */
+function paintXYZ(g: THREE.BufferGeometry, fn: (x: number, y: number, z: number) => THREE.Color) {
+  const pos = g.getAttribute("position");
+  const arr = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) { const c = fn(pos.getX(i), pos.getY(i), pos.getZ(i)); arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+  g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+/** give every vertex the normal of a sphere around `c`: foliage cards then shade like one soft volume */
+function sphereNormals(g: THREE.BufferGeometry, c: THREE.Vector3, up = 0.25) {
+  const pos = g.getAttribute("position");
+  const n = new Float32Array(pos.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.set(pos.getX(i) - c.x, pos.getY(i) - c.y + up, pos.getZ(i) - c.z).normalize();
+    n[i * 3] = v.x; n[i * 3 + 1] = v.y; n[i * 3 + 2] = v.z;
+  }
+  g.setAttribute("normal", new THREE.BufferAttribute(n, 3));
+  return g;
+}
+
+interface TreeParts { solid: THREE.BufferGeometry; cards: THREE.BufferGeometry }
+
 class Batcher {
   private parts = new Map<string, THREE.BufferGeometry[]>();
   add(key: string, g: THREE.BufferGeometry) {
@@ -81,64 +104,79 @@ class Batcher {
 
 const C = (h: string) => new THREE.Color(h);
 
-/** Spruce: stacked tiers whose rims are pulled into drooping branch tips, dark inside, sunlit tips */
-function pineGeo(rng: Rng) {
-  const parts: THREE.BufferGeometry[] = [];
-  parts.push(paint(at(new THREE.CylinderGeometry(0.08, 0.17, 1.5, 6), 0, 0.75, 0), "#4a2f1c"));
-  const tiers = 7, seg = 14;
-  const deep = C("#0a2416"), mid = C("#17432a"), tip = C("#3f7a3c"), top = C("#5a9446");
+/** Spruce: a dark narrow core plus tiers of drooping fronds (two crossed textured cards each), sunlit tips */
+function pineGeo(rng: Rng): TreeParts {
+  const solid: THREE.BufferGeometry[] = [], cards: THREE.BufferGeometry[] = [];
+  const H = 7.4 + rng() * 1.6, R = 1.55 + rng() * 0.3;
+  solid.push(paint(at(new THREE.CylinderGeometry(0.08, 0.17, 1.6, 6), 0, 0.8, 0), "#4a2f1c"));
+  const deep = C("#163a22"), deep2 = C("#2a5634");
+  solid.push(paint(at(new THREE.ConeGeometry(R * 0.32, H - 0.8, 8, 4), 0, 0.8 + (H - 0.8) / 2, 0), (y) => deep.clone().lerp(deep2, THREE.MathUtils.clamp(y / H, 0, 1))));
+  const tiers = 15;
+  const dark = C("#5b7a63"), light = C("#ffffff");
   for (let i = 0; i < tiers; i++) {
     const k = i / (tiers - 1);
-    const r = 1.75 * (1 - k * 0.8) * (0.92 + rng() * 0.16);
-    const h = 1.35 - k * 0.35;
-    const y = 0.9 + i * 0.72 * (1 - k * 0.12);
-    const cone = new THREE.ConeGeometry(r, h, seg, 2);
-    const pos = cone.getAttribute("position");
-    const rot = rng() * Math.PI;
-    for (let v = 0; v < pos.count; v++) {
-      const x = pos.getX(v), yy = pos.getY(v), z = pos.getZ(v);
-      const d = Math.hypot(x, z);
-      if (d < 1e-4) continue;
-      const a = Math.atan2(z, x) + rot;
-      const lobe = 0.5 + 0.5 * Math.cos(a * (seg / 2)); // 1 at a branch tip, 0 between
-      const rim = (0.5 - yy / h); // 0 at apex .. 1 at the rim
-      const f = 1 - 0.3 * (1 - lobe) * rim;
-      pos.setXYZ(v, x * f, yy - 0.28 * lobe * rim * rim * r / 1.75 - 0.06 * rim, z * f);
+    const y = 1.0 + k * (H - 1.5);
+    const len = R * 1.2 * Math.pow(1 - k, 0.8) + 0.4;
+    const count = 7 + Math.round(6 * (1 - k));
+    const off = rng() * Math.PI * 2;
+    for (let j = 0; j < count; j++) {
+      const a = off + (j / count) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+      const droop = 0.3 + 0.25 * (1 - k) + rng() * 0.15;
+      for (const roll of [0.55, -0.55]) {
+        const g = new THREE.PlaneGeometry(len, len * 0.62);
+        g.translate(len / 2, 0, 0);
+        g.rotateX(Math.PI / 2 + roll); // lie flat, then tilt so the pair forms a V seen from any side
+        g.rotateZ(-droop);
+        g.rotateY(-a);
+        g.translate(0, y, 0);
+        // base in the shade of the tree, tips and upper tiers in the sun
+        paintXYZ(g, (x, yy, z) => dark.clone().lerp(light, THREE.MathUtils.clamp(Math.hypot(x, z) / len * 0.9 + k * 0.25, 0, 1)));
+        sphereNormals(g, new THREE.Vector3(0, y - 0.6, 0), 0);
+        cards.push(g);
+      }
     }
-    const shade = (i === tiers - 1 ? top : tip).clone();
-    paint(cone, (_yy, vi) => {
-      const x = pos.getX(vi), z = pos.getZ(vi), yy = pos.getY(vi);
-      const out = THREE.MathUtils.clamp(Math.hypot(x, z) / r, 0, 1);
-      const up = THREE.MathUtils.clamp(0.5 + yy / h, 0, 1);
-      // the drooping rim is in its own shadow, sunlit needles only on the upper outer surface
-      const c = deep.clone().lerp(mid, up * 0.9).lerp(shade, Math.pow(out, 2.2) * up * 1.1);
-      return c.multiplyScalar(0.92 + rng() * 0.16);
-    });
-    parts.push(at(cone, 0, y + h / 2, 0, rng() * 3));
   }
-  return mergeGeometries(parts.map(norm))!;
+  // the leader at the top
+  const top = new THREE.PlaneGeometry(0.5, 1.0); top.rotateZ(Math.PI / 2); top.translate(0, H + 0.1, 0);
+  cards.push(sphereNormals(paint(top, "#ffffff"), new THREE.Vector3(0, H - 1, 0)));
+  return { solid: mergeGeometries(solid.map(norm))!, cards: mergeGeometries(cards.map(norm))! };
 }
 
-function birchGeo(rng: Rng) {
-  const parts: THREE.BufferGeometry[] = [];
+/** Birch-like broadleaf: banded trunk with a few limbs, crown of leaf-cluster cards around a dark core */
+function birchGeo(rng: Rng): TreeParts {
+  const solid: THREE.BufferGeometry[] = [], cards: THREE.BufferGeometry[] = [];
   const trunk = new THREE.CylinderGeometry(0.09, 0.15, 5, 7, 14);
   const bands = Array.from({ length: 15 }, () => rng());
-  parts.push(paint(at(trunk, 0, 2.5, 0), (y) => {
-    const b = bands[Math.floor(THREE.MathUtils.clamp(y / 5, 0, 0.999) * 15)];
+  const bark = (y: number, h: number) => {
+    const b = bands[Math.floor(THREE.MathUtils.clamp(y / h, 0, 0.999) * 15)];
     return b > 0.72 ? C("#2b2622") : C("#ece8df").multiplyScalar(0.9 + b * 0.1);
-  }));
-  const leaf = [C("#6fae35"), C("#8cc443"), C("#5c9a2e"), C("#a3cf55")];
-  const shadow = C("#2f5d22");
-  for (let i = 0; i < 11; i++) {
-    const s = 0.55 + rng() * 0.55;
-    const a = rng() * Math.PI * 2, rr = 0.3 + rng() * 0.9;
-    const cy = 3.9 + rng() * 2.6;
-    const g = jitter(new THREE.IcosahedronGeometry(1, 2), 0.12, rng);
-    const col = leaf[i % 4];
-    // underside in shadow, crown tops catch the sun
-    parts.push(paint(at(g, Math.cos(a) * rr, cy, Math.sin(a) * rr, 0, [s, s * 0.82, s]), (y) => shadow.clone().lerp(col, THREE.MathUtils.smoothstep(y, cy - s * 0.7, cy + s * 0.5))));
+  };
+  solid.push(paint(at(trunk, 0, 2.5, 0), (y) => bark(y, 5)));
+  for (let i = 0; i < 3; i++) {
+    const a = rng() * Math.PI * 2;
+    solid.push(paint(at(new THREE.CylinderGeometry(0.035, 0.06, 1.5, 5), Math.cos(a) * 0.45, 3.9 + i * 0.5, Math.sin(a) * 0.45, -a, 1, 0, 0.75), "#d9d4c8"));
   }
-  return mergeGeometries(parts.map(norm))!;
+  const clumps = 6;
+  const shadow = C("#6d8c5e"), sun = C("#ffffff");
+  for (let ci = 0; ci < clumps; ci++) {
+    const a = rng() * Math.PI * 2, rr = ci === 0 ? 0 : 0.5 + rng() * 0.6;
+    const cs = 0.95 + rng() * 0.45;
+    const cc = new THREE.Vector3(Math.cos(a) * rr, 4.4 + rng() * 2.0 + (ci === 0 ? 0.6 : 0), Math.sin(a) * rr);
+    // dark core so the crown never looks hollow between the cards
+    solid.push(paint(at(new THREE.IcosahedronGeometry(cs * 0.5, 1), cc.x, cc.y, cc.z), (y) => C("#1f3f17").lerp(C("#36632a"), THREE.MathUtils.smoothstep(y, cc.y - cs, cc.y + cs))));
+    for (let j = 0; j < 28; j++) {
+      const s = cs * (0.9 + rng() * 0.45);
+      const d = new THREE.Vector3(rng() - 0.5, (rng() - 0.35) * 0.9, rng() - 0.5).normalize().multiplyScalar(cs * (0.45 + rng() * 0.45));
+      const g = new THREE.PlaneGeometry(s, s);
+      g.rotateX(rng() * Math.PI); g.rotateY(rng() * Math.PI); g.rotateZ(rng() * Math.PI);
+      g.translate(cc.x + d.x, cc.y + d.y, cc.z + d.z);
+      const lo = cc.y - cs, hi = cc.y + cs;
+      paintXYZ(g, (_x, y) => shadow.clone().lerp(sun, THREE.MathUtils.smoothstep(y, lo, hi) * 0.9 + 0.1));
+      sphereNormals(g, cc, 0.3);
+      cards.push(g);
+    }
+  }
+  return { solid: mergeGeometries(solid.map(norm))!, cards: mergeGeometries(cards.map(norm))! };
 }
 
 function bushGeo(rng: Rng) {
@@ -436,9 +474,12 @@ function ridge(rng: Rng, opts: { z: number; width: number; height: number; base:
 
 export const windUniforms = { uTime: { value: 0 } };
 
-function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, from: number) {
+function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, from: number, foliage = false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...base });
   m.onBeforeCompile = (sh) => {
+    // foliage cards carry volume normals: both sides of a card must shade the same, so no flip on back faces
+    if (foliage) sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_begin>",
+      THREE.ShaderChunk.normal_fragment_begin.replace("normal *= faceDirection;", ""));
     sh.uniforms.uTime = windUniforms.uTime;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nuniform float uTime;")
@@ -623,11 +664,15 @@ export class World {
       for (let i = 0; i < 84; i++) {
         const s = side(), x = s * (7.6 + Math.pow(r(), 1.7) * 48), z = Z();
         if (Math.abs(x) < 26 && ((x > 0 && Math.abs(z - (z0 - 20)) < 7) || (x < 0 && Math.abs(z - (z0 - 64)) < 7) || (x > 0 && Math.abs(z - (z0 - 78)) < 8))) continue;
-        b.add("trees", at(pines[i % 4], x, 0, z, r() * 6, (0.8 + r() * 0.8) * (1 + Math.min(0.8, (Math.abs(x) - 7.6) / 40))));
+        const pine = pines[i % 4], ry = r() * 6, sc = (0.75 + r() * 0.7) * (1 + Math.min(0.8, (Math.abs(x) - 7.6) / 40));
+        b.add("trees", at(pine.solid, x, 0, z, ry, sc));
+        b.add("needles", at(pine.cards, x, 0, z, ry, sc));
       }
       for (let i = 0; i < 16; i++) {
         const s = side(), x = s * (7.2 + r() * 14), z = Z();
-        b.add("trees", at(birches[i % 3], x, 0, z, r() * 6, 0.8 + r() * 0.5));
+        const birch = birches[i % 3], ry = r() * 6, sc = 0.8 + r() * 0.5;
+        b.add("trees", at(birch.solid, x, 0, z, ry, sc));
+        b.add("leaves", at(birch.cards, x, 0, z, ry, sc));
       }
       for (let i = 0; i < 26; i++) {
         const s = side();
@@ -660,6 +705,8 @@ export class World {
       vc: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
       wood,
       trees: windMaterial({}, 0.0012, 2),
+      needles: windMaterial({ map: T.needleTexture(), alphaTest: 0.45, side: THREE.DoubleSide }, 0.0012, 2, true),
+      leaves: windMaterial({ map: T.leafClusterTexture(), alphaTest: 0.45, side: THREE.DoubleSide }, 0.002, 2, true),
       plants: windMaterial({}, 0.05, 0.1),
       grass: windMaterial({ side: THREE.DoubleSide }, 0.35, 0),
       log: new THREE.MeshStandardMaterial({ map: T.logWallTexture(), roughness: 0.85, vertexColors: true }),
@@ -670,7 +717,16 @@ export class World {
       s0: sign("АЛТАЙ"), s1: sign("СЛОВА"), s2: sign("ПРИКЛЮЧЕНИЯ"),
     };
     (mats.roof as THREE.MeshStandardMaterial).map!.repeat.set(1.5, 1.5);
-    const tiles = b.build(mats, { shadow: ["wood", "trees", "plants", "log", "roof", "vc", "stone", "s0", "s1", "s2", "trim"] });
+    const tiles = b.build(mats, {
+      shadow: ["wood", "trees", "needles", "leaves", "plants", "log", "roof", "vc", "stone", "s0", "s1", "s2", "trim"],
+      // foliage cards do not receive shadows: self-shadowing double-sided cards only adds noise
+      receive: ["vc", "wood", "trees", "plants", "grass", "log", "roof", "trim", "stone", "glass", "s0", "s1", "s2"],
+    });
+    // shadows of foliage follow the leaf shapes, not the card quads
+    tiles.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (m && m.alphaTest > 0 && m.map) (o as THREE.Mesh).customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: m.alphaTest });
+    });
     this.scrolling.add(tiles);
   }
 
