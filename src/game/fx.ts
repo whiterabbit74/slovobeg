@@ -4,6 +4,8 @@ import { softDot, starTexture } from "./textures";
 interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; r: number; g: number; b: number; drag: number; grav: number; world: boolean }
 
 /** One pooled point-sprite system; `world` particles scroll with the road. */
+const ATTRS = [["position", 3], ["color", 4], ["size", 1]] as const;
+
 class Pool {
   readonly points: THREE.Points;
   private ps: P[] = [];
@@ -36,18 +38,26 @@ class Pool {
       const d = Math.exp(-p.drag * dt);
       p.vx *= d; p.vy *= d; p.vz *= d;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt + (p.world ? dz : 0);
-      const k = p.life / p.max;
-      this.pos.set([p.x, p.y, p.z], n * 3);
-      this.col.set([p.r, p.g, p.b, Math.min(1, (1 - k) * 2) * Math.min(1, p.life * 12)], n * 4);
+      const k = p.life / p.max, i3 = n * 3, i4 = n * 4;
+      this.pos[i3] = p.x; this.pos[i3 + 1] = p.y; this.pos[i3 + 2] = p.z;
+      this.col[i4] = p.r; this.col[i4 + 1] = p.g; this.col[i4 + 2] = p.b;
+      this.col[i4 + 3] = Math.min(1, (1 - k) * 2) * Math.min(1, p.life * 12);
       this.size[n] = p.size * (1 - k * 0.4);
       this.ps[n] = p;
       n++;
     }
     this.ps.length = n;
+    // nothing alive: no draw call and no upload
+    this.points.visible = n > 0;
+    if (!n) return;
     this.geo.setDrawRange(0, n);
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.color.needsUpdate = true;
-    this.geo.attributes.size.needsUpdate = true;
+    // upload only the live part of each buffer
+    for (const [name, size] of ATTRS) {
+      const a = this.geo.getAttribute(name) as THREE.BufferAttribute;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, n * size);
+      a.needsUpdate = true;
+    }
   }
 }
 
