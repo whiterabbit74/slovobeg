@@ -53,6 +53,7 @@ export function autoQuality(): Quality {
 
 interface CamPose { pos: THREE.Vector3; look: THREE.Vector3; fov: number }
 const viewFrustum = new THREE.Frustum();
+const tmpV = new THREE.Vector3();
 const projView = new THREE.Matrix4();
 
 const CAMS: Record<CamMode, CamPose> = {
@@ -89,6 +90,8 @@ export class Stage {
   private last = performance.now();
   private frames: number[] = [];
   private running = true;
+  private viewW = 1;
+  private viewH = 1;
 
   constructor(private canvas: HTMLCanvasElement, readonly quality: Quality) {
     const q = QUALITY[quality];
@@ -148,6 +151,7 @@ export class Stage {
 
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
+    this.viewW = w; this.viewH = h;
     this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);
     this.composer?.setPixelRatio(this.renderer.getPixelRatio());
@@ -193,15 +197,16 @@ export class Stage {
 
   /** screen position of a point on the hero (for the speech bubble) */
   project(p: THREE.Vector3) {
-    const v = p.clone().project(this.camera);
-    return { x: (v.x * 0.5 + 0.5) * this.canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * this.canvas.clientHeight };
+    const v = tmpV.copy(p).project(this.camera);
+    return { x: (v.x * 0.5 + 0.5) * this.viewW, y: (-v.y * 0.5 + 0.5) * this.viewH };
   }
 
   /** screen-space anchor for each gate label */
   labelAnchors(): { x: number; y: number; scale: number; visible: boolean }[] {
     if (!this.row || !this.row.group.visible) return [];
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    const v = new THREE.Vector3();
+    // the size cached on resize: reading clientWidth here would force a layout after the HUD writes
+    const w = this.viewW, h = this.viewH;
+    const v = tmpV;
     return this.row.gates.map((g) => {
       g.labelAnchor(v);
       const dist = this.camera.position.distanceTo(v);
@@ -215,6 +220,7 @@ export class Stage {
     this.running = false;
     this.renderer.dispose();
   }
+
   fps() {
     const f = [...this.frames].sort((a, b) => a - b);
     return f.length ? Math.round(1000 / f[Math.floor(f.length / 2)]) : 0;
@@ -251,8 +257,8 @@ export class Stage {
     const target = CAMS[this.camMode];
     const k = 1 - Math.exp(-dt * (this.camMode === "run" ? 2.2 : 1.6));
     const follow = this.camMode === "run" ? this.hero.laneX * 0.55 : 0;
-    this.camPos.lerp(new THREE.Vector3(target.pos.x + follow, target.pos.y, target.pos.z), k);
-    this.camLook.lerp(new THREE.Vector3(target.look.x + follow * 0.6, target.look.y, target.look.z), k);
+    this.camPos.lerp(tmpV.set(target.pos.x + follow, target.pos.y, target.pos.z), k);
+    this.camLook.lerp(tmpV.set(target.look.x + follow * 0.6, target.look.y, target.look.z), k);
     this.fovKick *= Math.exp(-dt * 2);
     this.camFov += (target.fov + this.fovKick - this.camFov) * k;
     // keep a minimum horizontal field of view on narrow portrait screens

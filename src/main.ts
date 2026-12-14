@@ -42,6 +42,7 @@ let remainT = 99; // seconds until the current gate row reaches the runner
 const LOCK_SEC = 0.3;
 let moved = false; // player gave any input for this gate
 let lastTickSec = 99;
+let shownSec = -1; // seconds last written to the HUD timer
 let paused = false;
 let streak = 0;
 let bestStreakRun = 0;
@@ -169,13 +170,19 @@ function showMenu() {
 
 function dailyAvailable() { return data.daily.last !== today(); }
 
+const BUBBLE_AT = new THREE.Vector3(-0.35, 1.72, 0);
+/** write an inline style only when it changes (runs every frame) */
+function css(el: HTMLElement, prop: "left" | "top" | "width" | "transform" | "fontSize" | "opacity", v: string) {
+  if (el.style[prop] !== v) el.style[prop] = v;
+}
+
 function positionBubble() {
   const b = document.getElementById("bubble");
   if (!b) return;
-  if (!stage) { b.style.left = "56%"; b.style.top = "38%"; return; }
-  const p = stage.project(new THREE.Vector3(-0.35, 1.72, 0));
-  b.style.left = `${Math.min(p.x, innerWidth - 170)}px`;
-  b.style.top = `${Math.max(p.y - 40, 190)}px`;
+  if (!stage) { css(b, "left", "56%"); css(b, "top", "38%"); return; }
+  const p = stage.project(BUBBLE_AT);
+  css(b, "left", `${Math.round(Math.min(p.x, innerWidth - 170))}px`);
+  css(b, "top", `${Math.round(Math.max(p.y - 40, 190))}px`);
 }
 
 function pickLesson(d: Difficulty) {
@@ -360,6 +367,7 @@ function renderHud() {
   if (!run) return;
   const cfg = LEVELS[run.difficulty];
   const three = cfg.lanes === 3;
+  shownSec = -1;
   ui.innerHTML = `
   <div class="hud">
     <div class="topbar">
@@ -404,6 +412,7 @@ function spawnGate() {
   phase = "approach"; phaseT = 0;
   moved = false;
   lastTickSec = 99;
+  shownSec = -1;
   remainT = cfg.answerTime;
   lane = null; // no input yet for this gate; the runner keeps his lane, and that lane is the answer
   if (stage) stage.spawnRow(cfg.speed * cfg.answerTime);
@@ -595,10 +604,14 @@ function tick(dt: number) {
     const remain = Math.max(0, -z / cfg.speed);
     remainT = remain;
     const sec = Math.ceil(remain);
-    const tEl = $("#h-time");
-    if (tEl) tEl.textContent = `${sec} ${t.sec}`;
+    if (sec !== shownSec) {
+      shownSec = sec;
+      const tEl = $("#h-time");
+      if (tEl) tEl.textContent = `${sec} ${t.sec}`;
+      $("#p-timer")?.classList.toggle("low", sec <= 3);
+    }
     const bar = $("#p-timer");
-    if (bar) { bar.style.width = `${(remain / cfg.answerTime) * 100}%`; bar.classList.toggle("low", remain < 3); }
+    if (bar) css(bar, "width", `${((remain / cfg.answerTime) * 100).toFixed(1)}%`);
     if (sec <= 3 && sec < lastTickSec && sec > 0) { audio.sfx("tick"); lastTickSec = sec; }
     if (z >= -0.4) resolve();
   }
@@ -626,10 +639,10 @@ function tick(dt: number) {
       const w100 = labelW100[i] || 1;
       if (w100 * size / 100 > avail) size = Math.max(12, avail * 100 / w100);
       const x = THREE.MathUtils.lerp(a.x, slotW * (i + 0.5), k);
-      el.style.transform = `translate(${x}px, ${a.y}px) translate(-50%, -50%)`;
-      el.style.fontSize = `${size}px`;
+      css(el, "transform", `translate(${x.toFixed(1)}px, ${a.y.toFixed(1)}px) translate(-50%, -50%)`);
+      css(el, "fontSize", `${size.toFixed(1)}px`);
       const fade = phase === "feedback" ? Math.max(0, 1 - phaseT * 1.6) : Math.min(1, phaseT * 2);
-      el.style.opacity = `${a.visible ? fade : 0}`;
+      css(el, "opacity", `${a.visible ? +fade.toFixed(2) : 0}`);
     });
   } else if (!stage && phase === "approach") {
     const els = labels.children as HTMLCollectionOf<HTMLElement>;
