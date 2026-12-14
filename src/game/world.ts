@@ -6,6 +6,7 @@ import * as T from "./textures";
 export const TILE = 96;
 export const ROAD_HALF = 4.3;
 const COPIES = [1, 0, -1, -2]; // tile offsets (in TILE units) kept alive around the runner
+const tmpV = new THREE.Vector3();
 
 /* ---------- geometry helpers ---------- */
 
@@ -78,25 +79,55 @@ function sphereNormals(g: THREE.BufferGeometry, c: THREE.Vector3, up = 0.25) {
 
 interface TreeParts { solid: THREE.BufferGeometry; cards: THREE.BufferGeometry }
 
+/** props merged per material inside one cell of a tile, culled as a whole */
+interface Chunk { box: THREE.Box3; meshes: { mesh: THREE.Mesh; cast: boolean }[] }
+
+/** a tile is split into cells, 48 m along the road × near/far from it: few draw calls,
+ *  yet the stretch behind the camera and far trees outside the shadow map are skipped */
+const CHUNK = 48;
+const cellOf = (c: THREE.Vector3) => `${Math.floor(c.z / CHUNK)}`;
+
 class Batcher {
-  private parts = new Map<string, THREE.BufferGeometry[]>();
+  private parts = new Map<string, Map<string, THREE.BufferGeometry[]>>();
   add(key: string, g: THREE.BufferGeometry) {
-    if (!this.parts.has(key)) this.parts.set(key, []);
-    this.parts.get(key)!.push(norm(g));
+    const n = norm(g);
+    n.computeBoundingBox();
+    const cell = cellOf(n.boundingBox!.getCenter(tmpV));
+    if (!this.parts.has(cell)) this.parts.set(cell, new Map());
+    const byKey = this.parts.get(cell)!;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key)!.push(n);
   }
-  build(materials: Record<string, THREE.Material>, opts: { shadow?: string[]; receive?: string[] } = {}) {
+  /** one tile of merged geometry, placed at every copy offset (geometry is shared between copies) */
+  build(materials: Record<string, THREE.Material>, opts: { shadow: string[]; receive: string[]; copies: number[]; skip: (key: string, copy: number) => boolean }) {
     const group = new THREE.Group();
-    for (const [key, list] of this.parts) {
-      const merged = mergeGeometries(list, false);
-      if (!merged) continue;
-      merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, materials[key]);
-      mesh.castShadow = opts.shadow?.includes(key) ?? false;
-      mesh.receiveShadow = opts.receive?.includes(key) ?? true;
-      mesh.frustumCulled = false;
-      group.add(mesh);
+    const chunks: Chunk[] = [];
+    for (const byKey of this.parts.values()) {
+      const box = new THREE.Box3();
+      const merged: [string, THREE.BufferGeometry][] = [];
+      for (const [key, list] of byKey) {
+        const g = mergeGeometries(list, false);
+        if (!g) continue;
+        g.computeBoundingBox();
+        box.union(g.boundingBox!);
+        merged.push([key, g]);
+      }
+      box.expandByScalar(0.6); // wind sway
+      for (const copy of opts.copies) {
+        const chunk: Chunk = { box: box.clone().translate(tmpV.set(0, 0, copy * TILE)), meshes: [] };
+        for (const [key, g] of merged) {
+          if (opts.skip(key, copy)) continue;
+          const mesh = new THREE.Mesh(g, materials[key]);
+          mesh.position.z = copy * TILE;
+          mesh.receiveShadow = opts.receive.includes(key);
+          mesh.frustumCulled = false; // World.cull() decides per cell, against exact boxes
+          chunk.meshes.push({ mesh, cast: opts.shadow.includes(key) });
+          group.add(mesh);
+        }
+        chunks.push(chunk);
+      }
     }
-    return group;
+    return { group, chunks };
   }
 }
 
@@ -188,38 +219,46 @@ function bushGeo(rng: Rng) {
   return mergeGeometries(parts.map(norm))!;
 }
 
+/** flat star-shaped flower head: one fan of triangles instead of a sphere per petal */
+function starDisc(petals: number, rIn: number, rOut: number, colIn: string, colOut: string, cup = 0) {
+  const g = new THREE.CircleGeometry(rOut, petals * 2);
+  const pos = g.getAttribute("position");
+  for (let i = 1; i < pos.count; i++) {
+    const tip = (i - 1) % 2 === 0;
+    const k = tip ? 1 : rIn / rOut;
+    pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, cup * k * k);
+  }
+  const ci = C(colIn), co = C(colOut);
+  return paintXYZ(g, (x, y) => ci.clone().lerp(co, THREE.MathUtils.clamp(Math.hypot(x, y) / rOut, 0, 1)));
+}
+
 function sunflowerGeo(rng: Rng) {
   const parts: THREE.BufferGeometry[] = [];
   const h = 1.3 + rng() * 0.5;
   parts.push(paint(at(new THREE.CylinderGeometry(0.03, 0.045, h, 5), 0, h / 2, 0), "#4f7f2a"));
   for (const side of [-1, 1]) parts.push(paint(at(new THREE.SphereGeometry(0.2, 6, 4), side * 0.16, h * 0.5, 0, 0, [1, 0.12, 0.55], 0, side * 0.5), "#4b8a2c"));
-  const head = new THREE.Group();
   const yk = h + 0.05;
-  const petals: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    petals.push(paint(at(new THREE.SphereGeometry(0.1, 6, 4), Math.cos(a) * 0.24, Math.sin(a) * 0.24, 0, 0, [1.55, 0.6, 0.25], 0, a), i % 2 ? "#ffc21a" : "#ffb000"));
-  }
-  petals.push(paint(at(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 14), 0, 0, 0.03, 0, 1, Math.PI / 2), "#5a3216"));
-  head.position.set(0, yk, 0);
+  const head: THREE.BufferGeometry[] = [
+    starDisc(16, 0.2, 0.4, "#f0a000", "#ffc21a", -0.06),
+    at(starDisc(16, 0.17, 0.33, "#ffb000", "#ffd23a", -0.04), 0, 0, 0.01, 0, 1, 0, Math.PI / 16),
+    paint(at(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 12), 0, 0, 0.04, 0, 1, Math.PI / 2), "#5a3216"),
+  ];
   const tilt = new THREE.Matrix4().makeRotationX(-0.25).setPosition(0, yk, 0.04);
-  for (const p of petals) parts.push(p.applyMatrix4(tilt));
+  for (const p of head) parts.push(p.applyMatrix4(tilt));
   return mergeGeometries(parts.map(norm))!;
 }
 
 function flowerGeo(kind: "daisy" | "lupine" | "poppy", rng: Rng) {
   const parts: THREE.BufferGeometry[] = [];
   const h = kind === "lupine" ? 0.7 + rng() * 0.3 : 0.35 + rng() * 0.2;
-  parts.push(paint(at(new THREE.CylinderGeometry(0.012, 0.015, h, 4), 0, h / 2, 0), "#4d8a2c"));
+  parts.push(paint(at(new THREE.CylinderGeometry(0.012, 0.015, h, 3), 0, h / 2, 0), "#4d8a2c"));
   if (kind === "lupine") {
-    parts.push(paint(at(jitter(new THREE.ConeGeometry(0.07, 0.38, 6, 4), 0.02, rng), 0, h + 0.15, 0), (y) => C("#6b4cc9").lerp(C("#b79cf2"), THREE.MathUtils.clamp((y - h) / 0.4, 0, 1))));
+    parts.push(paint(at(jitter(new THREE.ConeGeometry(0.07, 0.38, 5, 3), 0.02, rng), 0, h + 0.15, 0), (y) => C("#6b4cc9").lerp(C("#b79cf2"), THREE.MathUtils.clamp((y - h) / 0.4, 0, 1))));
   } else {
-    const col = kind === "daisy" ? "#ffffff" : "#e8392f";
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      parts.push(paint(at(new THREE.SphereGeometry(0.035, 5, 3), Math.cos(a) * 0.05, h, Math.sin(a) * 0.05, -a, [1.6, 0.3, 0.7]), col));
-    }
-    parts.push(paint(at(new THREE.SphereGeometry(0.03, 6, 4), 0, h + 0.01, 0), kind === "daisy" ? "#f5c400" : "#2a1a12"));
+    // head faces up and a little to the side, like a real meadow flower
+    const petal = kind === "daisy" ? ["#f4f1e6", "#ffffff"] : ["#c92a22", "#ee4a3a"];
+    parts.push(at(starDisc(8, 0.035, 0.09, petal[0], petal[1], 0.02), 0, h, 0, rng() * 6, 1, -Math.PI / 2 + 0.3));
+    parts.push(paint(at(new THREE.SphereGeometry(0.03, 5, 3), 0, h + 0.012, 0), kind === "daisy" ? "#f5c400" : "#2a1a12"));
   }
   return mergeGeometries(parts.map(norm))!;
 }
@@ -431,9 +470,24 @@ function mountainRange(o: RangeOpts) {
     c.lerp(haze, THREE.MathUtils.clamp(o.haze * (0.75 + 0.5 * far) + 0.12 * (1 - THREE.MathUtils.clamp(y / 60, 0, 1)) * o.haze * 4, 0, 0.9));
     cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
   }
-  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
-  mesh.frustumCulled = false;
+  // light is baked into the colours; the range is cut into ~320 m sections sharing one vertex buffer,
+  // so the parts beside the view are frustum-culled (a narrow phone screen sees about a third of it)
+  const color = new THREE.BufferAttribute(cols, 3);
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  const index = g.getIndex()!, mesh = new THREE.Group(), sections = Math.max(1, Math.round(o.width / 320));
+  for (let k = 0; k < sections; k++) {
+    const c0 = Math.floor((k * o.nx) / sections), c1 = Math.floor(((k + 1) * o.nx) / sections);
+    const ids: number[] = [];
+    for (let iz = 0; iz < o.nz; iz++) for (let ix = c0; ix < c1; ix++) for (let j = 0; j < 6; j++) ids.push(index.getX((iz * o.nx + ix) * 6 + j));
+    const part = new THREE.BufferGeometry();
+    part.setAttribute("position", pos);
+    part.setAttribute("color", color);
+    part.setIndex(ids);
+    // bounds of this section only: computeBoundingBox() would measure the whole shared buffer
+    part.boundingBox = new THREE.Box3();
+    for (const id of ids) part.boundingBox.expandByPoint(tmpV.fromBufferAttribute(pos, id));
+    mesh.add(new THREE.Mesh(part, mat));
+  }
   return { mesh, heightAt };
 }
 
@@ -474,7 +528,9 @@ function ridge(rng: Rng, opts: { z: number; width: number; height: number; base:
 
 export const windUniforms = { uTime: { value: 0 } };
 
-function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, from: number, foliage = false) {
+/** `fade`: small ground props sink into the ground between these distances (m) — beyond that they are
+ *  under a pixel, so they cost no fragments, and the far copy of the road can leave them out without a pop */
+function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, from: number, foliage = false, fade?: [number, number]) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...base });
   m.onBeforeCompile = (sh) => {
     // foliage cards carry volume normals: both sides of a card must shade the same, so no flip on back faces
@@ -487,12 +543,18 @@ function windMaterial(base: THREE.MeshStandardMaterialParameters, amp: number, f
         float hgt = max(position.y - ${from.toFixed(2)}, 0.0);
         float w = sin(uTime * 1.7 + position.x * 0.35 + position.z * 0.22) + 0.5 * sin(uTime * 3.1 + position.z * 0.9);
         transformed.x += w * hgt * hgt * ${amp.toFixed(3)};
-        transformed.z += w * hgt * hgt * ${(amp * 0.6).toFixed(3)};`);
+        transformed.z += w * hgt * hgt * ${(amp * 0.6).toFixed(3)};${fade ? `
+        float camD = distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition);
+        transformed.y *= smoothstep(${fade[1].toFixed(1)}, ${fade[0].toFixed(1)}, camD);` : ""}`);
   };
   return m;
 }
 
 /* ---------- world ---------- */
+
+/** small plants shrink into the ground between these distances (m); copy -2 is never nearer than ~100 m */
+const FADE: [number, number] = [75, 100];
+const cullBox = new THREE.Box3();
 
 export interface WorldQuality { grass: number; flowers: number }
 
@@ -502,6 +564,9 @@ export class World {
   private stripTextures: { tex: THREE.Texture; metersPerRepeat: number }[] = [];
   private laneLines: THREE.Mesh[] = [];
   private clouds: THREE.Sprite[] = [];
+  private chunks: Chunk[] = [];
+  /** backdrop parts (mountain sections, forest stands) culled against the view by exact boxes */
+  private statics: { obj: THREE.Object3D; box: THREE.Box3 }[] = [];
   readonly sky: THREE.Mesh;
   scroll = 0;
 
@@ -561,8 +626,12 @@ export class World {
       valley: 70, valleyFloor: 0.2, snow: 118, haze: 0.07, forest: ["#1d4a2a", "#2f6a34"], rock: ["#4a5566", "#6e7a8a"] });
     const hills = mountainRange({ seed: 37, z0: -250, z1: -430, width: 1500, nx: 260, nz: 50, height: 70, base: -1, scale: 90,
       valley: 45, valleyFloor: 0.1, snow: 999, haze: 0.05, forest: ["#2c6431", "#4b8a3a"], rock: ["#5d7a4a", "#6f8a58"] });
-    this.root.add(far.mesh, mid.mesh, hills.mesh);
-    this.root.add(this.treeline(rng, hills.heightAt));
+    const trees = this.treeline(rng, hills.heightAt);
+    this.root.add(far.mesh, mid.mesh, hills.mesh, trees);
+    for (const part of [...far.mesh.children, ...mid.mesh.children, ...hills.mesh.children, ...trees.children] as THREE.Mesh[]) {
+      part.frustumCulled = false; // World.cull() tests the exact box, three's bounding sphere is too loose here
+      this.statics.push({ obj: part, box: (part as THREE.InstancedMesh).boundingBox ?? part.geometry.boundingBox! });
+    }
     // side hills so a wide screen never sees the edge of the world
     for (const s of [-1, 1]) {
       const h = ridge(rng, { z: 0, width: 600, height: 40, base: 5, seg: 80, colors: ["#3d7a37", "#55893c", "#6b9a4a"], snow: 999, haze: 0.1, depth: 30 });
@@ -584,20 +653,22 @@ export class World {
     }
   }
 
-  /** dense dark spruce forest on the foothills: one instanced cone, a few thousand trees */
+  /** dense dark spruce forest on the foothills: a few thousand instanced cones in six stands across x */
   private treeline(rng: Rng, hillAt: (x: number, z: number) => number) {
     const n = 2600;
     // two stacked tiers read as a spruce even far away
+    // open-ended: the bottom caps are buried or edge-on from the road, half the triangles for nothing
     const g = mergeGeometries([
-      new THREE.ConeGeometry(1, 0.62, 7, 1).translate(0, 0.31, 0),
-      new THREE.ConeGeometry(0.72, 0.62, 7, 1).translate(0, 0.66, 0),
+      new THREE.ConeGeometry(1, 0.62, 7, 1, true).translate(0, 0.31, 0),
+      new THREE.ConeGeometry(0.72, 0.62, 7, 1, true).translate(0, 0.66, 0),
     ].map((x) => x.toNonIndexed()))!;
     g.computeVertexNormals();
     const mat = new THREE.MeshLambertMaterial({ flatShading: true, fog: false });
     const hazeC = C("#a9c6e2");
-    const mesh = new THREE.InstancedMesh(g, mat, n);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
-    const col = new THREE.Color();
+    // buckets across x, so the stands beside a narrow view are frustum-culled
+    const edges = [-200, -90, 0, 90, 200];
+    const buckets = Array.from({ length: edges.length + 1 }, () => [] as { m: THREE.Matrix4; c: THREE.Color }[]);
+    const q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       // bands left and right of the valley, thinning out towards the centre where the road runs
       const side = rng() < 0.5 ? -1 : 1;
@@ -608,14 +679,19 @@ export class World {
       const h = (8 + rng() * 9) * (1 + Math.min(0.8, (Math.abs(x) - 28) / 200));
       p.set(x, ground - 0.8, z);
       sc.set(h * 0.32, h, h * 0.32);
-      m.compose(p, q, sc);
-      mesh.setMatrixAt(i, m);
-      col.setHSL(0.36 + rng() * 0.05, 0.38 + rng() * 0.15, 0.15 + rng() * 0.08);
+      const col = new THREE.Color().setHSL(0.36 + rng() * 0.05, 0.38 + rng() * 0.15, 0.15 + rng() * 0.08);
       col.lerp(hazeC, THREE.MathUtils.clamp((-z - 120) / 600, 0, 0.45)); // aerial perspective instead of the road fog
-      mesh.setColorAt(i, col);
+      const k = edges.findIndex((e) => x < e);
+      buckets[k < 0 ? edges.length : k].push({ m: new THREE.Matrix4().compose(p, q, sc), c: col });
     }
-    mesh.frustumCulled = false;
-    return mesh;
+    const group = new THREE.Group();
+    for (const list of buckets) {
+      const mesh = new THREE.InstancedMesh(g, mat, list.length);
+      list.forEach((t, i) => { mesh.setMatrixAt(i, t.m); mesh.setColorAt(i, t.c); });
+      mesh.computeBoundingBox();
+      group.add(mesh);
+    }
+    return group;
   }
 
   private buildTiles() {
@@ -630,9 +706,10 @@ export class World {
     const fence = fenceSegment();
     const stones = Array.from({ length: 4 }, () => stoneGeo(rng));
 
-    for (const copy of COPIES) {
-      const r = mulberry32(99); // identical content in every copy → seamless loop
-      const z0 = copy * TILE;
+    {
+      // one tile, placed at every copy offset → seamless loop
+      const r = mulberry32(99);
+      const z0 = 0;
       const Z = () => z0 - r() * TILE;
       const side = () => (r() < 0.5 ? -1 : 1);
       // fences: left full, right with gaps
@@ -707,8 +784,8 @@ export class World {
       trees: windMaterial({}, 0.0012, 2),
       needles: windMaterial({ map: T.needleTexture(), alphaTest: 0.45, side: THREE.DoubleSide }, 0.0012, 2, true),
       leaves: windMaterial({ map: T.leafClusterTexture(), alphaTest: 0.45, side: THREE.DoubleSide }, 0.002, 2, true),
-      plants: windMaterial({}, 0.05, 0.1),
-      grass: windMaterial({ side: THREE.DoubleSide }, 0.35, 0),
+      plants: windMaterial({}, 0.05, 0.1, false, FADE),
+      grass: windMaterial({ side: THREE.DoubleSide }, 0.35, 0, false, FADE),
       log: new THREE.MeshStandardMaterial({ map: T.logWallTexture(), roughness: 0.85, vertexColors: true }),
       roof: new THREE.MeshStandardMaterial({ map: T.roofTexture(), roughness: 0.8, vertexColors: true }),
       trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
@@ -717,17 +794,39 @@ export class World {
       s0: sign("АЛТАЙ"), s1: sign("СЛОВА"), s2: sign("ПРИКЛЮЧЕНИЯ"),
     };
     (mats.roof as THREE.MeshStandardMaterial).map!.repeat.set(1.5, 1.5);
-    const tiles = b.build(mats, {
+    const { group, chunks } = b.build(mats, {
+      copies: COPIES,
+      // the farthest copy is always beyond the fade distance of small plants
+      skip: (key, copy) => copy === COPIES[COPIES.length - 1] && (key === "plants" || key === "grass"),
       shadow: ["wood", "trees", "needles", "leaves", "plants", "log", "roof", "vc", "stone", "s0", "s1", "s2", "trim"],
       // foliage cards do not receive shadows: self-shadowing double-sided cards only adds noise
       receive: ["vc", "wood", "trees", "plants", "grass", "log", "roof", "trim", "stone", "glass", "s0", "s1", "s2"],
     });
     // shadows of foliage follow the leaf shapes, not the card quads
-    tiles.traverse((o) => {
+    group.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (m && m.alphaTest > 0 && m.map) (o as THREE.Mesh).customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: m.alphaTest });
     });
-    this.scrolling.add(tiles);
+    this.scrolling.add(group);
+    this.chunks = chunks;
+  }
+
+  /** show only cells in the view frustum; cells outside it still cast shadows when they reach the shadow map.
+   *  Layer 1 is seen by the shadow camera only. */
+  cull(view: THREE.Frustum, shadow: THREE.Frustum) {
+    for (const s of this.statics) s.obj.visible = view.intersectsBox(s.box);
+    const dz = this.scrolling.position.z;
+    for (const c of this.chunks) {
+      cullBox.min.set(c.box.min.x, c.box.min.y, c.box.min.z + dz);
+      cullBox.max.set(c.box.max.x, c.box.max.y, c.box.max.z + dz);
+      const seen = view.intersectsBox(cullBox);
+      const lit = shadow.intersectsBox(cullBox);
+      for (const { mesh, cast } of c.meshes) {
+        mesh.castShadow = cast && lit;
+        mesh.visible = seen || mesh.castShadow;
+        mesh.layers.set(seen ? 0 : 1);
+      }
+    }
   }
 
   /** advance the world towards the runner by `d` meters */

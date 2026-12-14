@@ -44,6 +44,9 @@ export function autoQuality(): Quality {
 }
 
 interface CamPose { pos: THREE.Vector3; look: THREE.Vector3; fov: number }
+const viewFrustum = new THREE.Frustum();
+const projView = new THREE.Matrix4();
+
 const CAMS: Record<CamMode, CamPose> = {
   menu: { pos: new THREE.Vector3(0, 1.05, 5.0), look: new THREE.Vector3(0, 1.22, 0), fov: 42 },
   run: { pos: new THREE.Vector3(0, 2.75, 6.2), look: new THREE.Vector3(0, 1.45, -14), fov: 52 },
@@ -109,6 +112,7 @@ export class Stage {
     const sc = this.sun.shadow.camera;
     sc.left = -20; sc.right = 20; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.05;
+    sc.layers.enable(1); // world cells outside the view still cast shadows from layer 1
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(new THREE.HemisphereLight("#bfdcff", "#5a7a34", 0.6));
 
@@ -245,6 +249,11 @@ export class Stage {
     const sx = (Math.random() - 0.5) * this.shake, sy = (Math.random() - 0.5) * this.shake;
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy + (this.camMode === "run" ? this.hero.bobY * 0.15 : 0), this.camPos.z);
     this.camera.lookAt(this.camLook);
+    this.camera.updateMatrixWorld();
+    viewFrustum.setFromProjectionMatrix(projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
+    this.sun.shadow.updateMatrices(this.sun);
+    this.world.cull(viewFrustum, this.sun.shadow.getFrustum());
 
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
