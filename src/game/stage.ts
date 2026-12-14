@@ -233,7 +233,7 @@ export class Stage {
     this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-dt * (this.brake ? 7 : this.targetSpeed > this.speed ? 1.8 : 2.2)));
     const dz = this.speed * dt;
     this.onTick(dt);
-    this.world.advance(dz, this.time);
+    this.world.advance(dz, this.time, dt);
     for (const list of this.rows.values()) for (const r of list) r.update(dt, this.time, dz);
     this.hero.runSpeed = this.speed;
     this.hero.update(dt);

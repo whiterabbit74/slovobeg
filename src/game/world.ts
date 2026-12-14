@@ -830,15 +830,16 @@ export class World {
   }
 
   /** advance the world towards the runner by `d` meters */
-  advance(d: number, time: number) {
+  advance(d: number, time: number, dt: number) {
     this.scroll += d;
     this.scrolling.position.z = this.scroll % TILE;
     for (const s of this.stripTextures) s.tex.offset.y = this.scroll / s.metersPerRepeat;
     windUniforms.uTime.value = time;
+    // slow drift; they wrap far outside even an ultra-wide view (the row is ~1 km away)
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      c.position.x += 0.6 * (1 + (i % 3) * 0.3) * 0.016;
-      if (c.position.x > 600) c.position.x = -600;
+      c.position.x += 0.6 * (1 + (i % 3) * 0.3) * dt;
+      if (c.position.x > 1500) c.position.x -= 3000;
     }
   }
 }
