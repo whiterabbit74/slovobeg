@@ -3,6 +3,25 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+
+/** final look: a touch more saturation and contrast, warm highlights, soft vignette (runs after tone mapping) */
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, aspect: { value: 1 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float aspect; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(l), c, 1.16);                       // vibrance
+      c = (c - 0.5) * 1.06 + 0.5;                     // contrast
+      c *= mix(vec3(1.0), vec3(1.03, 1.0, 0.96), smoothstep(0.55, 1.0, l)); // warm highlights
+      vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
+      c *= 1.0 - 0.22 * smoothstep(0.45, 1.1, length(d)); // vignette
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+};
 import { Fx } from "./fx";
 import { GateRow, LANE_X } from "./gates";
 import { Hero } from "./hero";
@@ -27,7 +46,7 @@ export function autoQuality(): Quality {
 interface CamPose { pos: THREE.Vector3; look: THREE.Vector3; fov: number }
 const CAMS: Record<CamMode, CamPose> = {
   menu: { pos: new THREE.Vector3(0, 1.05, 5.0), look: new THREE.Vector3(0, 1.22, 0), fov: 42 },
-  run: { pos: new THREE.Vector3(0, 3.0, 6.4), look: new THREE.Vector3(0, 1.0, -12), fov: 52 },
+  run: { pos: new THREE.Vector3(0, 2.75, 6.2), look: new THREE.Vector3(0, 1.45, -14), fov: 52 },
   finish: { pos: new THREE.Vector3(1.6, 1.4, -4.2), look: new THREE.Vector3(0, 1.0, 0), fov: 45 },
 };
 
@@ -40,6 +59,7 @@ export class Stage {
   readonly fx = new Fx();
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
+  private grade: ShaderPass | null = null;
   private sun: THREE.DirectionalLight;
   private rows = new Map<number, GateRow[]>();
   row: GateRow | null = null;
@@ -63,11 +83,11 @@ export class Stage {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q.samples === 0, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.pr));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.scene.fog = new THREE.Fog("#cde2f2", 70, 280);
+    this.scene.fog = new THREE.Fog("#bcd8f2", 80, 330);
     this.world = new World({ grass: q.grass, flowers: q.flowers });
     this.scene.add(this.world.root);
 
@@ -81,7 +101,7 @@ export class Stage {
     this.scene.environment = pmrem.fromScene(envScene, 0.03).texture;
     this.scene.environmentIntensity = 0.75;
 
-    this.sun = new THREE.DirectionalLight("#fff0d8", 2.6);
+    this.sun = new THREE.DirectionalLight("#ffe8c4", 2.9);
     this.sun.position.set(18, 30, 9);
     this.sun.target.position.set(0, 0, -6);
     this.sun.castShadow = true;
@@ -90,7 +110,7 @@ export class Stage {
     sc.left = -20; sc.right = 20; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.035;
     this.scene.add(this.sun, this.sun.target);
-    this.scene.add(new THREE.HemisphereLight("#cfe6ff", "#4a6b2c", 0.55));
+    this.scene.add(new THREE.HemisphereLight("#bfdcff", "#5a7a34", 0.6));
 
     this.scene.add(this.hero.root, this.fx.group);
 
@@ -101,6 +121,8 @@ export class Stage {
       this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.55, 0.92);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
+      this.grade = new ShaderPass(GradeShader);
+      this.composer.addPass(this.grade);
     }
     addEventListener("resize", () => this.resize());
     this.resize();
@@ -117,6 +139,7 @@ export class Stage {
     this.composer?.setSize(w, h);
     this.composer?.setPixelRatio(this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
+    if (this.grade) this.grade.uniforms.aspect.value = w / h;
     this.fx.setViewport(h * this.renderer.getPixelRatio());
     this.camera.updateProjectionMatrix();
   }

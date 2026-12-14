@@ -30,19 +30,26 @@ function speckle(ctx: CanvasRenderingContext2D, w: number, h: number, n: number,
 }
 
 export function asphaltTexture() {
-  const [c, x] = canvas(512, 512);
-  x.fillStyle = "#4a4d52"; x.fillRect(0, 0, 512, 512);
-  speckle(x, 512, 512, 900, ["#3b3e43", "#5a5d62", "#2f3236"], 8, 40, 3);
-  speckle(x, 512, 512, 9000, ["#6b6e73", "#2a2c30", "#77736c", "#3a3c40"], 0.6, 1.8, 4);
-  // a few cracks
-  const r = mulberry32(8);
-  x.strokeStyle = "rgba(25,25,28,0.55)"; x.lineWidth = 1.4;
-  for (let i = 0; i < 7; i++) {
-    let px = r() * 512, py = r() * 512;
-    x.beginPath(); x.moveTo(px, py);
-    for (let k = 0; k < 8; k++) { px += (r() - 0.5) * 40; py += r() * 30; x.lineTo(px, py); }
-    x.stroke();
+  // fine, even aggregate like fresh village asphalt: no big blotches, a soft worn band where the wheels go
+  const [c, x] = canvas(1024, 1024);
+  x.fillStyle = "#62666c"; x.fillRect(0, 0, 1024, 1024);
+  const r = mulberry32(5);
+  // very low-contrast large variation so the road never looks like a flat colour
+  for (let i = 0; i < 40; i++) {
+    const px = r() * 1024, py = r() * 1024, rad = 120 + r() * 220;
+    const g = x.createRadialGradient(px, py, 0, px, py, rad);
+    const dark = r() < 0.5;
+    g.addColorStop(0, dark ? "rgba(40,42,46,0.10)" : "rgba(140,142,146,0.08)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    x.fillStyle = g; x.fillRect(px - rad, py - rad, rad * 2, rad * 2);
   }
+  speckle(x, 1024, 1024, 60000, ["#4b4e53", "#787b80", "#575a5f", "#85827b", "#3f4246"], 0.6, 1.5, 4);
+  speckle(x, 1024, 1024, 2500, ["#9a9890", "#2f3236"], 1.2, 2.4, 6);
+  // one thin repaired crack, kept subtle
+  x.strokeStyle = "rgba(38,39,42,0.45)"; x.lineWidth = 2;
+  let px = 300, py = 0;
+  x.beginPath(); x.moveTo(px, py);
+  for (let k = 0; k < 14; k++) { px += (r() - 0.5) * 50; py += 40 + r() * 40; x.lineTo(px, py); }
+  x.stroke();
   return tex(c);
 }
 
@@ -65,10 +72,10 @@ export function gravelTexture() {
 export function lineTexture(dashed: boolean) {
   const [c, x] = canvas(32, 256);
   x.clearRect(0, 0, 32, 256);
-  x.fillStyle = "rgba(245,245,240,0.95)";
-  if (dashed) x.fillRect(4, 0, 24, 130); else x.fillRect(4, 0, 24, 256);
-  // wear
-  speckle(x, 32, 256, 120, ["rgba(70,72,76,1)"], 0.5, 1.6, 31);
+  x.fillStyle = "rgba(250,250,246,1)";
+  if (dashed) x.fillRect(3, 0, 26, 140); else x.fillRect(3, 0, 26, 256);
+  // light wear only, the markings must read crisp from the camera
+  speckle(x, 32, 256, 40, ["rgba(90,92,96,1)"], 0.4, 1.1, 31);
   return tex(c);
 }
 

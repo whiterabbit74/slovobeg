@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { chevronTexture, woodTexture } from "./textures";
 
 export const LANE_X: Record<number, number[]> = { 2: [-1.95, 1.95], 3: [-2.86, 0, 2.86] };
-const ARCH_W: Record<number, number> = { 2: 3.3, 3: 2.55 };
+const ARCH_W: Record<number, number> = { 2: 3.65, 3: 2.75 };
 
 const NEUTRAL = new THREE.Color("#7fd3ff");
 const GOOD = new THREE.Color("#4dff7a");
@@ -50,7 +50,7 @@ export class Gate {
   private targetColor = NEUTRAL.clone();
 
   constructor(width: number) {
-    const h = 3.0, post = 0.34;
+    const h = 3.7, post = 0.38;
     // stone bases
     for (const s of [-1, 1]) {
       const base = new THREE.Mesh(new RoundedBoxGeometry(post + 0.22, 0.45, post + 0.22, 2, 0.05), stoneMat);
@@ -62,7 +62,7 @@ export class Gate {
       const knob = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), darkWood);
       knob.position.set(s * width / 2, h + 0.55, 0);
       // carved rings
-      for (const y of [0.9, 2.2]) {
+      for (const y of [1.0, 2.8]) {
         const ring = new THREE.Mesh(new THREE.TorusGeometry(post * 0.62, 0.035, 6, 16), darkWood);
         ring.rotation.x = Math.PI / 2; ring.position.set(s * width / 2, y, 0);
         this.group.add(ring);
@@ -109,7 +109,7 @@ export class Gate {
 
   /** panel center in world space, for the DOM label */
   labelAnchor(out: THREE.Vector3) {
-    return out.set(0, 2.05, 0).applyMatrix4(this.group.matrixWorld);
+    return out.set(0, 2.35, 0).applyMatrix4(this.group.matrixWorld);
   }
 
   reset() {

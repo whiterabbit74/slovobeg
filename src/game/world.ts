@@ -252,11 +252,11 @@ function makeSky() {
       varying vec3 vDir; uniform vec3 sunDir;
       void main(){
         float h = vDir.y;
-        vec3 top = vec3(0.13,0.42,0.86);
-        vec3 mid = vec3(0.42,0.68,0.95);
-        vec3 hor = vec3(0.86,0.93,0.98);
-        vec3 col = mix(hor, mid, smoothstep(0.0, 0.18, h));
-        col = mix(col, top, smoothstep(0.18, 0.75, h));
+        vec3 top = vec3(0.05,0.30,0.78);
+        vec3 mid = vec3(0.25,0.56,0.93);
+        vec3 hor = vec3(0.74,0.87,0.98);
+        vec3 col = mix(hor, mid, smoothstep(0.0, 0.14, h));
+        col = mix(col, top, smoothstep(0.14, 0.6, h));
         col = mix(col, vec3(0.78,0.86,0.9), smoothstep(0.0,-0.1,h));
         float s = max(dot(vDir, sunDir), 0.0);
         col += vec3(1.0,0.86,0.6) * pow(s, 12.0) * 0.35 + vec3(1.0,0.95,0.85) * pow(s, 400.0) * 2.0;
@@ -282,7 +282,7 @@ function ridge(rng: Rng, opts: { z: number; width: number; height: number; base:
   const pos = g.getAttribute("position");
   const cols = new Float32Array(pos.count * 3);
   const [low, rock, snow] = opts.colors.map((c) => C(c));
-  const hazeCol = C("#bcd3ea");
+  const hazeCol = C("#a9c8ea");
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const v = pos.getY(i) + 0.5; // 0 bottom .. 1 top
@@ -345,7 +345,8 @@ export class World {
 
   private strip(width: number, x: number, y: number, tex: THREE.Texture, metersPerRepeat: number, opts: THREE.MeshStandardMaterialParameters = {}) {
     const len = 520;
-    tex.repeat.set(width / metersPerRepeat, len / metersPerRepeat);
+    // narrow painted lines keep the whole texture across their width
+    tex.repeat.set(width < 1 ? 1 : width / metersPerRepeat, len / metersPerRepeat);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(width, len), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, ...opts }));
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, y, -len / 2 + 40);
@@ -363,7 +364,7 @@ export class World {
     // solid edge lines
     for (const s of [-1, 1]) {
       const t = T.lineTexture(false);
-      this.strip(0.18, s * (ROAD_HALF - 0.25), 0.012, t, 4, { transparent: true, roughness: 0.6 }).material;
+      this.strip(0.2, s * (ROAD_HALF - 0.28), 0.012, t, 4, { transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
     }
   }
 
@@ -375,16 +376,18 @@ export class World {
     for (const x of xs) {
       const t = T.lineTexture(true);
       t.userData.lane = true;
-      const m = this.strip(0.16, x, 0.012, t, 6, { transparent: true, roughness: 0.6 });
+      const m = this.strip(0.18, x, 0.012, t, 6, { transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
       this.laneLines.push(m);
     }
   }
 
   private buildBackdrop() {
     const rng = mulberry32(77);
-    this.root.add(ridge(rng, { z: -560, width: 2200, height: 230, base: 40, seg: 260, colors: ["#5f7f8f", "#7d8ea3", "#f4f8fc"], snow: 175, haze: 0.38, depth: 60 }));
-    this.root.add(ridge(rng, { z: -430, width: 1800, height: 120, base: 10, seg: 200, colors: ["#3f7b46", "#6f8a6a", "#eef4f8"], snow: 120, haze: 0.22, depth: 40 }));
-    this.root.add(ridge(rng, { z: -300, width: 1400, height: 45, base: 0, seg: 160, colors: ["#3d7a37", "#4f8a3c", "#6b9a4a"], snow: 999, haze: 0.08, depth: 30 }));
+    // three layers like the reference: blue snowy peaks far away, forested mountains, green foothills
+    this.root.add(ridge(rng, { z: -620, width: 2600, height: 175, base: 30, seg: 320, colors: ["#3f6884", "#5b7699", "#ffffff"], snow: 96, haze: 0.12, depth: 70 }));
+    this.root.add(ridge(rng, { z: -470, width: 2000, height: 95, base: 8, seg: 240, colors: ["#2d6338", "#456f52", "#dfe9f2"], snow: 92, haze: 0.18, depth: 45 }));
+    this.root.add(ridge(rng, { z: -320, width: 1500, height: 38, base: 0, seg: 180, colors: ["#3d7d36", "#4f8f3b", "#68a14a"], snow: 999, haze: 0.06, depth: 30 }));
+    this.root.add(this.treeline(rng));
     // side hills so a wide screen never sees the edge of the world
     for (const s of [-1, 1]) {
       const h = ridge(rng, { z: 0, width: 600, height: 40, base: 5, seg: 80, colors: ["#3d7a37", "#55893c", "#6b9a4a"], snow: 999, haze: 0.1, depth: 30 });
@@ -392,15 +395,44 @@ export class World {
       h.position.set(s * 230, 0, -150);
       this.root.add(h);
     }
-    for (let i = 0; i < 9; i++) {
-      const mat = new THREE.SpriteMaterial({ map: T.cloudTexture(100 + i), fog: false, depthWrite: false, transparent: true, opacity: 0.92 });
-      const s = new THREE.Sprite(mat);
-      const w = 160 + rng() * 140;
-      s.scale.set(w, w / 2, 1);
-      s.position.set(-500 + rng() * 1000, 150 + rng() * 140, -620 - rng() * 120);
-      this.clouds.push(s);
-      this.root.add(s);
+    // fair-weather cumulus: a high row behind the peaks and a few lower ones in front of them
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.SpriteMaterial({ map: T.cloudTexture(100 + i), fog: false, depthWrite: false, transparent: true, opacity: 0.96 });
+      const sp = new THREE.Sprite(mat);
+      const front = i >= 9;
+      const w = front ? 110 + rng() * 90 : 170 + rng() * 160;
+      sp.scale.set(w, w / 2, 1);
+      sp.position.set(-560 + rng() * 1120, front ? 120 + rng() * 60 : 170 + rng() * 150, front ? -540 - rng() * 30 : -700 - rng() * 120);
+      this.clouds.push(sp);
+      this.root.add(sp);
     }
+  }
+
+  /** dense dark spruce forest on the foothills: one instanced cone, a few thousand trees */
+  private treeline(rng: Rng) {
+    const n = 2200;
+    const g = new THREE.ConeGeometry(1, 1, 6, 1);
+    g.translate(0, 0.5, 0);
+    const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+    const mesh = new THREE.InstancedMesh(g, mat, n);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    const col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      // bands left and right of the valley, thinning out towards the centre where the road runs
+      const side = rng() < 0.5 ? -1 : 1;
+      const z = -120 - rng() * 230;
+      const x = side * (28 + Math.pow(rng(), 0.7) * 330);
+      // trees stand on the flat valley floor; farther from the road they grow taller, reading as a rising slope
+      const h = (7 + rng() * 8) * (1 + Math.min(1.6, (Math.abs(x) - 28) / 160));
+      p.set(x, -0.5, z);
+      sc.set(h * 0.32, h, h * 0.32);
+      m.compose(p, q, sc);
+      mesh.setMatrixAt(i, m);
+      col.setHSL(0.33 + rng() * 0.05, 0.42 + rng() * 0.15, 0.17 + rng() * 0.08);
+      mesh.setColorAt(i, col);
+    }
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   private buildTiles() {
@@ -445,10 +477,11 @@ export class World {
         });
       }
       // trees
-      for (let i = 0; i < 46; i++) {
-        const s = side(), x = s * (8 + Math.pow(r(), 1.3) * 45), z = Z();
+      // dense spruce stands like an Altai valley: many close to the fence, big ones further out
+      for (let i = 0; i < 84; i++) {
+        const s = side(), x = s * (7.6 + Math.pow(r(), 1.7) * 48), z = Z();
         if (Math.abs(x) < 26 && ((x > 0 && Math.abs(z - (z0 - 20)) < 7) || (x < 0 && Math.abs(z - (z0 - 64)) < 7) || (x > 0 && Math.abs(z - (z0 - 78)) < 8))) continue;
-        b.add("trees", at(pines[i % 4], x, 0, z, r() * 6, 0.75 + r() * 0.9));
+        b.add("trees", at(pines[i % 4], x, 0, z, r() * 6, (0.8 + r() * 0.8) * (1 + Math.min(0.8, (Math.abs(x) - 7.6) / 40))));
       }
       for (let i = 0; i < 16; i++) {
         const s = side(), x = s * (7.2 + r() * 14), z = Z();
@@ -459,6 +492,8 @@ export class World {
         b.add("plants", at(bushes[i % 3], s * (6.4 + r() * 10), 0, Z(), r() * 6, 0.7 + r() * 0.6));
       }
       for (let i = 0; i < 4; i++) b.add("vc", at(stones[i], side() * (7 + r() * 8), 0.2, Z(), r() * 6, [0.7 + r(), 0.5, 0.6 + r() * 0.5]));
+      // small boulders right by the road edge, in the foreground
+      for (let i = 0; i < 14; i++) b.add("vc", at(stones[i % 4], side() * (ROAD_HALF + 1.0 + r() * 0.5), 0.05, Z(), r() * 6, [0.22 + r() * 0.25, 0.14 + r() * 0.1, 0.2 + r() * 0.2]));
       // sunflowers in clusters along the right fence & near houses
       for (let c = 0; c < 5; c++) {
         const s = c % 2 ? 1 : -1, cz = Z();
