@@ -57,6 +57,7 @@ export class Hero {
   private smileTarget = 0.6;
   private turn = 0; // 0 = faces camera in menu (towards +Z world), 1 = faces away (runs towards -Z)
   turnTarget = 0;
+  private turnPrev = 0;
   private bp = { a: 0, v: 0, s: 0, sv: 0 };
   private charm = { a: 0, v: 0, s: 0, sv: 0 };
   private lastBob = 0;
@@ -64,6 +65,9 @@ export class Hero {
   private waveT = 0; // time inside the current wave, for wind-up and settle
   private fidget = { kind: -1, t: 0, next: 4, dur: 1 };
   private lookX = 0; private lookY = 0;
+  private blinkT = 1; // 0..1 through a blink
+  private blinkNext = 2;
+  private blinkDouble = false;
   /** menu idle plays small random actions (look around, shift weight, quick wave) */
   fidgets = true;
   private bobVel = 0;
@@ -110,7 +114,9 @@ export class Hero {
     if (mode === "wave" && this.mode !== "wave") this.waveT = 0;
     this.mode = mode;
   }
-  stumble() { this.stumbleT = 0; this.smileTarget = 0.1; }
+  stumble() { this.stumbleT = 0; this.smileTarget = 0.1; this.blink(); }
+  /** quick close-open; also fired on surprise moments */
+  blink() { if (this.blinkT >= 1) this.blinkT = 0; }
   hop() { this.hopT = 0; this.smileTarget = 1; }
   setSmile(v: number) { this.smileTarget = v; }
 
@@ -343,6 +349,8 @@ export class Hero {
     add(pose, "Charm", this.charm.a, 0, this.charm.s);
 
     // turn around between menu (faces camera) and run (faces away)
+    if (Math.abs(this.turnTarget - this.turn) > 0.3 && Math.abs(this.turnTarget - this.turnPrev) > 0.01) this.blink();
+    this.turnPrev = this.turnTarget;
     this.turn += (this.turnTarget - this.turn) * (1 - Math.exp(-dt * 5));
     this.root.rotation.y = this.turn * Math.PI;
     this.root.position.x = this.laneX;
@@ -357,12 +365,29 @@ export class Hero {
       if (d.Brow_Up_L !== undefined) inf[d.Brow_Up_L] = this.weights.wave * 0.5 + this.weights.celebrate * 0.8;
       if (d.Brow_Up_R !== undefined) inf[d.Brow_Up_R] = this.weights.wave * 0.4 + this.weights.celebrate * 0.8;
       if (d.Eye_Look_Up !== undefined) inf[d.Eye_Look_Up] = this.weights.think * 0.6;
+      if (d.Blink !== undefined) inf[d.Blink] = this.blinkAmount(dt);
       // eyes lead the head when he looks around
       if (d.Eye_Look_L !== undefined) inf[d.Eye_Look_L] = THREE.MathUtils.clamp(this.lookX * 2.2, 0, 1);
       if (d.Eye_Look_R !== undefined) inf[d.Eye_Look_R] = THREE.MathUtils.clamp(-this.lookX * 2.2, 0, 1);
       if (d.Brow_Down_L !== undefined) inf[d.Brow_Down_L] = this.weights.sad * 0.5;
       if (d.Brow_Down_R !== undefined) inf[d.Brow_Down_R] = this.weights.sad * 0.5;
     }
+  }
+
+  /** natural blinking: every 2–6 s, sometimes twice; fast close (~60 ms), slower open (~110 ms) */
+  private blinkAmount(dt: number): number {
+    this.blinkNext -= dt;
+    if (this.blinkNext <= 0 && this.blinkT >= 1) {
+      this.blinkT = 0;
+      this.blinkDouble = Math.random() < 0.2;
+      this.blinkNext = 2 + Math.random() * 4;
+    }
+    if (this.blinkT >= 1) return 0;
+    this.blinkT = Math.min(1, this.blinkT + dt / 0.17);
+    if (this.blinkT >= 1 && this.blinkDouble) { this.blinkDouble = false; this.blinkT = 0; }
+    const k = this.blinkT;
+    const v = k < 0.35 ? k / 0.35 : 1 - (k - 0.35) / 0.65;
+    return 0.88 * v * v * (3 - 2 * v);
   }
 
   /** small random menu actions so the idle never looks like a loop */

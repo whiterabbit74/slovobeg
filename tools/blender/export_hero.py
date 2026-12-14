@@ -14,6 +14,12 @@ for o in list(bpy.data.objects):
     if o.type in ("CAMERA", "LIGHT"): bpy.data.objects.remove(o, do_unlink=True)
 ch.modifiers.remove(ch.modifiers["CorrectiveSmooth"])
 
+# eyelids: a Blink shape key built from the eye region (see blink_key.py)
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from blink_key import add_blink
+add_blink(ch)
+
 def activate(o):
     if bpy.context.object and bpy.context.object.mode != "OBJECT": bpy.ops.object.mode_set(mode="OBJECT")
     for s in bpy.context.selected_objects: s.select_set(False)
