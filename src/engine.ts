@@ -3,7 +3,7 @@ import type { Difficulty, Question, Run } from "./types";
 import { LEVELS } from "./types";
 
 export const RUN_LENGTH = 10;
-export const MAX_SAME_LANE = 3;
+export const MAX_SAME_LANE = 2;
 export const MAX_PER_CONCEPT = 3;
 
 export type Rng = () => number;
@@ -35,12 +35,41 @@ function makeQuestion(conceptId: string, lessonIds: string[], lanes: number, cor
   return { conceptId, options, correctLane, selectedLane: null, origin };
 }
 
-/** Picks a lane so that the same correct lane never repeats more than MAX_SAME_LANE times in a row. */
-function pickLane(history: number[], lanes: number, rng: Rng): number {
-  const tail = history.slice(-MAX_SAME_LANE);
-  const blocked = tail.length === MAX_SAME_LANE && tail.every((l) => l === tail[0]) ? tail[0] : -1;
-  const choices = Array.from({ length: lanes }, (_, i) => i).filter((i) => i !== blocked);
-  return choices[Math.floor(rng() * choices.length)];
+/**
+ * Correct lanes for a whole run: every lane gets an equal share (10 → 5/5 or 4/3/3) and the
+ * same lane never repeats more than MAX_SAME_LANE times in a row, so "always stay left"
+ * or "repeat the last answer" earns nothing.
+ */
+export function balancedLanes(n: number, lanes: number, rng: Rng): number[] {
+  const bag: number[] = [];
+  for (let i = 0; i < n; i++) bag.push(i % lanes);
+  // the remainder goes to random lanes, not always to lane 0
+  const extra = n % lanes;
+  if (extra) {
+    const lucky = shuffle(Array.from({ length: lanes }, (_, i) => i), rng).slice(0, extra);
+    for (let i = 0; i < extra; i++) bag[n - extra + i] = lucky[i];
+  }
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const order = shuffle(bag, rng);
+    if (maxRun(order) <= MAX_SAME_LANE) return order;
+  }
+  // deterministic fallback: greedy pick of the most plentiful allowed lane
+  const left = Array.from({ length: lanes }, (_, l) => bag.filter((x) => x === l).length);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const tail = out.slice(-MAX_SAME_LANE);
+    const blocked = tail.length === MAX_SAME_LANE && tail.every((l) => l === tail[0]) ? tail[0] : -1;
+    let best = -1;
+    for (let l = 0; l < lanes; l++) if (l !== blocked && left[l] > 0 && (best < 0 || left[l] > left[best])) best = l;
+    out.push(best); left[best]--;
+  }
+  return out;
+}
+
+function maxRun(xs: number[]): number {
+  let best = 0, cur = 0;
+  for (let i = 0; i < xs.length; i++) { cur = i && xs[i] === xs[i - 1] ? cur + 1 : 1; best = Math.max(best, cur); }
+  return best;
 }
 
 export function createRun(
@@ -67,12 +96,8 @@ export function createRun(
   const order = [...base, ...repeats];
   // avoid the same word twice in a row at the base/repeat border
   if (order[5] === order[6]) [order[6], order[9]] = [order[9], order[6]];
-  const lanesHistory: number[] = [];
-  const questions = order.map((id, i) => {
-    const lane = pickLane(lanesHistory, lanes, rng);
-    lanesHistory.push(lane);
-    return makeQuestion(id, ids, lanes, lane, rng, i < ids.length ? "base" : "repeat");
-  });
+  const laneOrder = balancedLanes(order.length, lanes, rng);
+  const questions = order.map((id, i) => makeQuestion(id, ids, lanes, laneOrder[i], rng, i < ids.length ? "base" : "repeat"));
   return { lessonId, difficulty, lanes, questions, index: 0, correct: 0, carryOver: [] };
 }
 

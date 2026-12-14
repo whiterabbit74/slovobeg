@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LESSONS, validateContent } from "./content";
-import { answer, advance, createRun, mulberry32, MAX_SAME_LANE, RUN_LENGTH } from "./engine";
+import { answer, advance, balancedLanes, createRun, mulberry32, MAX_SAME_LANE, RUN_LENGTH } from "./engine";
 import type { Difficulty } from "./types";
 
 function maxStreak(lanes: number[]) {
@@ -75,5 +75,33 @@ describe("answer", () => {
     const res = answer(run, null, mulberry32(2));
     expect(res.run.carryOver).toContain(run.questions[9].conceptId);
     expect(advance(res.run).index).toBe(10);
+  });
+});
+
+describe("fair lanes", () => {
+  it("splits correct lanes evenly and never repeats a lane more than twice", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      for (const lanes of [2, 3]) {
+        const order = balancedLanes(RUN_LENGTH, lanes, mulberry32(seed));
+        const counts = Array.from({ length: lanes }, (_, l) => order.filter((x) => x === l).length);
+        expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+        expect(maxStreak(order)).toBeLessThanOrEqual(MAX_SAME_LANE);
+      }
+    }
+  });
+
+  it("gives nothing to a player who always stays in one lane or never answers", () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      for (const [lesson, d] of [["animals", 1], ["home", 2], ["character", 3]] as const) {
+        const lanes = createRun(lesson, d, mulberry32(seed)).lanes;
+        for (let fixed = -1; fixed < lanes; fixed++) {
+          const rng = mulberry32(seed);
+          let run = createRun(lesson, d, rng);
+          while (run.index < RUN_LENGTH) run = advance(answer(run, fixed < 0 ? null : fixed, rng).run);
+          // never answering scores zero; camping in one lane is capped at an even share
+          expect(run.correct).toBeLessThanOrEqual(fixed < 0 ? 0 : Math.ceil(RUN_LENGTH / lanes));
+        }
+      }
+    }
   });
 });

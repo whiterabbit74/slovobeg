@@ -35,7 +35,11 @@ let run: Run | null = null;
 let rng: Rng = mulberry32(Date.now());
 let phase: "intro" | "approach" | "feedback" | "done" = "intro";
 let phaseT = 0;
-let lane: number | null = null; // current lane of the runner
+let lane: number | null = null; // lane the player picked for the current gate (null = no choice yet)
+let heroLane = 0; // lane the runner physically stands in; never "between" gates
+let remainT = 99; // seconds until the current gate row reaches the runner
+/** the choice freezes shortly before the arch so the runner never jumps lanes inside the posts */
+const LOCK_SEC = 0.3;
 let moved = false; // player gave any input for this gate
 let lastTickSec = 99;
 let paused = false;
@@ -318,7 +322,8 @@ function startRun(lessonId: string) {
   screen = "run";
   phase = "intro"; phaseT = 0;
   const cfg = LEVELS[d];
-  lane = cfg.lanes === 3 ? 1 : null;
+  lane = null;
+  heroLane = cfg.lanes === 3 ? 1 : (rng() < 0.5 ? 0 : 1);
   moved = false;
   paused = false;
   app.classList.add("running");
@@ -381,7 +386,8 @@ function spawnGate() {
   phase = "approach"; phaseT = 0;
   moved = false;
   lastTickSec = 99;
-  lane = cfg.lanes === 3 ? 1 : null;
+  remainT = cfg.answerTime;
+  lane = null; // every gate needs a fresh, active choice: standing still is never an answer
   if (stage) stage.spawnRow(cfg.speed * cfg.answerTime);
   else fallbackZ = -cfg.speed * cfg.answerTime;
   updatePrompt();
@@ -389,14 +395,15 @@ function spawnGate() {
 }
 
 function select(dir: number | null, absolute: number | null, how: InputMethod) {
-  if (screen !== "run" || paused || !run || phase !== "approach") return;
+  if (screen !== "run" || paused || !run || phase !== "approach" || remainT < LOCK_SEC) return;
   const lanes = LEVELS[run.difficulty].lanes;
   let next: number;
   if (absolute != null) next = absolute;
+  else if (dir === 0) next = heroLane; // swipe up: "this one"
   else if (lanes === 2) next = dir! < 0 ? 0 : 1;
-  else next = THREE.MathUtils.clamp((lane ?? 1) + dir!, 0, 2);
+  else next = THREE.MathUtils.clamp(heroLane + dir!, 0, 2);
   if (next !== lane || !moved) { audio.sfx("whoosh"); vibrate(8); }
-  lane = next; moved = true; lastInput = how;
+  lane = next; heroLane = next; moved = true; lastInput = how;
   $("#hintpill")?.classList.add("hide");
   labels.querySelectorAll(".glabel").forEach((el, i) => el.classList.toggle("sel", i === lane));
 }
@@ -404,8 +411,7 @@ function select(dir: number | null, absolute: number | null, how: InputMethod) {
 function resolve() {
   if (!run) return;
   const q = run.questions[run.index];
-  const lanes = LEVELS[run.difficulty].lanes;
-  const chosen = lanes === 3 ? lane : moved ? lane : null;
+  const chosen = moved ? lane : null;
   const res = answer(run, chosen, rng);
   run = res.run;
   const c = CONCEPTS[q.conceptId];
@@ -439,8 +445,14 @@ function resolve() {
     audio.sfx("wrong");
     vibrate(40);
     if (row && stage) {
-      if (chosen !== null) row.gates[chosen].bump();
-      row.gates[q.correctLane].reveal();
+      if (chosen !== null) {
+        row.gates[chosen].bump();
+        row.gates[q.correctLane].reveal();
+      } else {
+        // time is up: the gate in front of the runner slams shut, even if it was the right one;
+        // the answer is shown by the label and the toast, so nothing looks "collected"
+        row.gates[heroLane].bump();
+      }
       stage.hero.stumble();
       if (!data.settings.reducedMotion) stage.kick(0.12);
       stage.speed *= 0.5;
@@ -526,13 +538,14 @@ function tick(dt: number) {
   phaseT += dt;
   // runner follows the chosen lane
   if (stage) {
-    const tx = stage.laneX(lane);
+    const tx = stage.laneX(lane ?? heroLane);
     stage.hero.laneX += (tx - stage.hero.laneX) * (1 - Math.exp(-dt * 9));
   }
   if (phase === "intro" && phaseT > 1.4) spawnGate();
   if (phase === "approach") {
     const z = stage?.row ? stage.row.group.position.z : (fallbackZ += cfg.speed * dt);
     const remain = Math.max(0, -z / cfg.speed);
+    remainT = remain;
     const sec = Math.ceil(remain);
     const tEl = $("#h-time");
     if (tEl) tEl.textContent = `${sec} ${t.sec}`;
@@ -658,6 +671,7 @@ app.addEventListener("pointerup", (e) => {
   const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
   const lanes = LEVELS[run.difficulty].lanes;
   if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy) * 1.2) select(Math.sign(dx), null, "swipe");
+  else if (dy < -40 && Math.abs(dy) > Math.abs(dx) * 1.2) select(0, null, "swipe");
   else if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && performance.now() - touch.t < 450) {
     const w = innerWidth;
     const abs = lanes === 2 ? (e.clientX < w / 2 ? 0 : 1) : Math.min(2, Math.floor((e.clientX / w) * 3));
@@ -671,6 +685,7 @@ document.addEventListener("keydown", (e) => {
   if (screen === "run") {
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "ф") select(-1, null, "keyboard");
     else if (e.key === "ArrowRight" || e.key === "d" || e.key === "в") select(1, null, "keyboard");
+    else if (e.key === "ArrowUp" || e.key === "w" || e.key === "ц" || e.key === "Enter") select(0, null, "keyboard");
     else if (["1", "2", "3"].includes(e.key) && run && Number(e.key) <= LEVELS[run.difficulty].lanes) select(null, Number(e.key) - 1, "keyboard");
     else if (e.key === "Escape" || e.key === " " || e.key === "p") { e.preventDefault(); togglePause(!paused); }
   } else if (e.key === "Escape") { closeSheet(); }
