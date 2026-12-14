@@ -28,6 +28,8 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 /** forearm + hand roll for the wave: T-pose palm faces down, raising the arm turns it outwards; this turns it to the front */
 const WAVE_TWIST = -Math.PI / 2;
 const tmpE = new THREE.Euler();
+/** wrong gate: trip, near fall, catch, straighten */
+const STUMBLE_SEC = 1.1;
 
 function add(p: Pose, name: string, x = 0, y = 0, z = 0, tw = 0) {
   const r = p[name] ?? (p[name] = [0, 0, 0, 0]);
@@ -58,6 +60,9 @@ export class Hero {
   private vx = 0;
   private lastX = 0;
   private stumbleT = 1;
+  private tripSide: "L" | "R" = "L";
+  private lurch = 0; // 0..1 how far forward he pitches while stumbling
+  private recover = 0; // 0..1 straightening up afterwards
   private hopT = 1;
   private smile = 0.6;
   private smileTarget = 0.6;
@@ -120,7 +125,13 @@ export class Hero {
     if (mode === "wave" && this.mode !== "wave") this.waveT = 0;
     this.mode = mode;
   }
-  stumble() { this.stumbleT = 0; this.smileTarget = 0.1; this.blink(); }
+  stumble() {
+    this.stumbleT = 0;
+    this.smileTarget = 0.1;
+    this.blink();
+    // the foot that is swinging forward is the one that catches
+    this.tripSide = Math.cos(this.phase) > 0 ? "L" : "R";
+  }
   /** quick close-open; also fired on surprise moments */
   blink() { if (this.blinkT >= 1) this.blinkT = 0; }
   hop() { this.hopT = 0; this.smileTarget = 1; }
@@ -283,7 +294,9 @@ export class Hero {
     this.loco += (lTarget - this.loco) * (1 - Math.exp(-dt * 8));
     const L = this.loco;
     const cadence = 0.9 + this.runSpeed * 0.16; // strides per second
-    if (L > 0.01) this.phase += dt * cadence * Math.PI * 2;
+    // a stumble makes the feet scramble: quick short steps while the speed drops
+    const scramble = this.stumbleT < 1 ? Math.sin(this.stumbleT * Math.PI) : 0;
+    if (L > 0.01) this.phase += dt * (cadence + 1.8 * scramble) * Math.PI * 2;
 
     const rest: Pose = {};
     const wsum = this.weights.idle + this.weights.wave + this.weights.think + this.weights.celebrate + this.weights.ready + this.weights.sad + this.weights.run;
@@ -321,14 +334,40 @@ export class Hero {
     add(pose, "Spine", 0, 0, lean * 0.5);
     add(pose, "Head", 0, 0, -lean * 0.4);
 
-    // stumble (wrong answer): short forward fold, arms out
+    // stumble (wrong answer): the swinging foot catches and trails behind, he pitches forward and
+    // nearly falls, one hand reaches for the road while the other arm flails, then he straightens
+    // up with a small overshoot and shakes his head
+    let dip = 0;
+    this.lurch = 0; this.recover = 0;
     if (this.stumbleT < 1) {
-      this.stumbleT = Math.min(1, this.stumbleT + dt / 0.7);
-      const e = Math.sin(this.stumbleT * Math.PI);
-      add(pose, "Spine", 0.45 * e);
-      add(pose, "Head", 0.2 * e);
-      add(pose, "UpperArmL", -0.9 * e, 0, 0.6 * e);
-      add(pose, "UpperArmR", -0.9 * e, 0, -0.6 * e);
+      this.stumbleT = Math.min(1, this.stumbleT + dt / STUMBLE_SEC);
+      const u = this.stumbleT;
+      const lurch = u < 0.2 ? 1 - (1 - u / 0.2) ** 2 : u < 0.4 ? 1 : 1 - THREE.MathUtils.smoothstep(u, 0.4, 0.8);
+      const trip = Math.sin(Math.min(1, u / 0.32) * Math.PI);
+      const rec = u > 0.6 ? Math.sin(((u - 0.6) / 0.4) * Math.PI) : 0;
+      this.lurch = lurch; this.recover = rec;
+      const s = this.tripSide, o = s === "L" ? "R" : "L";
+      // legs: the caught one bends back, the free one reaches forward to land the save
+      add(pose, `UpperLeg${s}`, 0.6 * trip);
+      add(pose, `LowerLeg${s}`, 1.0 * trip);
+      add(pose, `UpperLeg${o}`, -0.35 * lurch);
+      add(pose, `LowerLeg${o}`, 0.3 * lurch);
+      // body pitches forward from the hips; legs stay under him, eyes stay on the road
+      add(pose, "Hips", 0.32 * lurch - 0.1 * rec);
+      add(pose, "UpperLegL", -0.25 * lurch);
+      add(pose, "UpperLegR", -0.25 * lurch);
+      add(pose, "Spine", 0.5 * lurch - 0.14 * rec);
+      add(pose, "Chest", 0.28 * lurch);
+      add(pose, "Head", -0.5 * lurch + 0.08 * rec, 0.2 * rec * Math.sin(u * 42));
+      // arms (left arm points +X: raising it is +Z, straightening the elbow is +Y; the right one is mirrored)
+      const side = (a: "L" | "R") => (a === "L" ? 1 : -1);
+      const flail = Math.sin(u * 30) * lurch;
+      add(pose, `UpperArm${o}`, -1.25 * lurch, 0, side(o) * 0.35 * lurch); // reaches for the road
+      add(pose, `LowerArm${o}`, 0, side(o) * 1.1 * lurch);
+      add(pose, `UpperArm${s}`, 0.45 * lurch + 0.35 * flail, 0, side(s) * 1.0 * lurch); // flails up and back
+      add(pose, `LowerArm${s}`, 0, side(s) * 0.6 * lurch);
+      this.fingers(pose, -0.6 * lurch, -0.3 * lurch); // hands open
+      dip = 0.16 * lurch;
     }
     // hop through the gate (correct answer)
     let hopY = 0;
@@ -346,7 +385,7 @@ export class Hero {
     const runW = L;
     const bob = runW * 0.06 * Math.abs(Math.cos(this.phase)) + (1 - L) * this.weights.celebrate * 0.12 * Math.abs(Math.sin(t * 9))
       - (1 - L) * this.weights.ready * 0.16 + turning * 0.03 * Math.abs(Math.sin(t * 13));
-    this.bobY = bob + hopY;
+    this.bobY = bob + hopY - dip;
     this.model.position.y = this.bobY;
     // vertical acceleration drives backpack & charm springs
     const vy = (this.bobY - this.lastBob) / Math.max(dt, 1e-3);
@@ -371,15 +410,17 @@ export class Hero {
       const d = this.face.morphTargetDictionary;
       const inf = this.face.morphTargetInfluences;
       inf[d.Smile] = this.smile;
-      if (d.Brow_Up_L !== undefined) inf[d.Brow_Up_L] = this.weights.wave * 0.5 + this.weights.celebrate * 0.8;
-      if (d.Brow_Up_R !== undefined) inf[d.Brow_Up_R] = this.weights.wave * 0.4 + this.weights.celebrate * 0.8;
+      // stumbling: surprise while he lurches, then a sheepish frown
+      const surprise = this.lurch * 0.8;
+      if (d.Brow_Up_L !== undefined) inf[d.Brow_Up_L] = Math.min(1, this.weights.wave * 0.5 + this.weights.celebrate * 0.8 + surprise);
+      if (d.Brow_Up_R !== undefined) inf[d.Brow_Up_R] = Math.min(1, this.weights.wave * 0.4 + this.weights.celebrate * 0.8 + surprise);
       if (d.Eye_Look_Up !== undefined) inf[d.Eye_Look_Up] = this.weights.think * 0.6;
       if (d.Blink !== undefined) inf[d.Blink] = this.blinkAmount(dt);
       // eyes lead the head when he looks around
       if (d.Eye_Look_L !== undefined) inf[d.Eye_Look_L] = THREE.MathUtils.clamp(this.lookX * 2.2, 0, 1);
       if (d.Eye_Look_R !== undefined) inf[d.Eye_Look_R] = THREE.MathUtils.clamp(-this.lookX * 2.2, 0, 1);
-      if (d.Brow_Down_L !== undefined) inf[d.Brow_Down_L] = this.weights.sad * 0.5;
-      if (d.Brow_Down_R !== undefined) inf[d.Brow_Down_R] = this.weights.sad * 0.5;
+      if (d.Brow_Down_L !== undefined) inf[d.Brow_Down_L] = this.weights.sad * 0.5 + this.recover * 0.6;
+      if (d.Brow_Down_R !== undefined) inf[d.Brow_Down_R] = this.weights.sad * 0.5 + this.recover * 0.6;
     }
   }
 

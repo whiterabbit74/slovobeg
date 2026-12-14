@@ -96,6 +96,13 @@ export class Fx {
     }
   }
 
+  /** a puff of road dust when he trips */
+  scuff(x: number) {
+    for (let i = 0; i < 16; i++) {
+      this.dust.emit({ x: x + (Math.random() - 0.5) * 0.6, y: 0.1, z: (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * 3, vy: 0.4 + Math.random() * 0.9, vz: 0.5 + Math.random() * 2.2, max: 0.5 + Math.random() * 0.35, size: 0.2 + Math.random() * 0.18, r: 0.85, g: 0.8, b: 0.72, drag: 2.4, grav: 1.2, world: false });
+    }
+  }
+
   update(dt: number, dz: number) {
     this.sparks.update(dt, dz); this.dust.update(dt, dz); this.confetti.update(dt, 0);
   }

@@ -488,8 +488,9 @@ function resolve() {
       row.gates[chosen].bump();
       row.gates[q.correctLane].reveal();
       stage.hero.stumble();
-      if (!data.settings.reducedMotion) stage.kick(0.12);
-      stage.speed *= 0.5;
+      stage.fx.scuff(stage.hero.laneX);
+      if (!data.settings.reducedMotion) stage.kick(0.1);
+      stage.speed *= 0.45;
     }
     toast.innerHTML = `<span>${esc(t.oops)}</span> ${c.glyph} ${esc(src(c))} — <b>${esc(dst(c))}</b>`;
   }
