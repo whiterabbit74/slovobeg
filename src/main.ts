@@ -80,6 +80,7 @@ async function boot() {
       applyBackpack();
     } catch (e) {
       console.error(e);
+      stage?.stop();
       stage = null;
     }
   }

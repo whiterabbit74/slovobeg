@@ -88,6 +88,7 @@ export class Stage {
   onTick: (dt: number) => void = () => {};
   private last = performance.now();
   private frames: number[] = [];
+  private running = true;
 
   constructor(private canvas: HTMLCanvasElement, readonly quality: Quality) {
     const q = QUALITY[quality];
@@ -209,6 +210,11 @@ export class Stage {
     });
   }
 
+  /** stop rendering for good and free the GPU (used when loading failed and the 2D fallback takes over) */
+  stop() {
+    this.running = false;
+    this.renderer.dispose();
+  }
   fps() {
     const f = [...this.frames].sort((a, b) => a - b);
     return f.length ? Math.round(1000 / f[Math.floor(f.length / 2)]) : 0;
@@ -216,6 +222,7 @@ export class Stage {
 
   start() {
     const loop = () => {
+      if (!this.running) return;
       requestAnimationFrame(loop);
       const now = performance.now();
       const raw = now - this.last;
