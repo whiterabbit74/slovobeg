@@ -264,7 +264,9 @@ export class Stage {
     // keep a minimum horizontal field of view on narrow portrait screens
     const minH = this.camMode === "run" ? 44 : 30;
     const vFromH = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(minH) / 2) / this.camera.aspect));
-    const fov = Math.max(this.camFov, Math.min(vFromH, 75));
+    // a touch wider as he speeds up, narrower again when he stumbles and slows
+    const speedFov = this.camMode === "run" ? THREE.MathUtils.clamp((this.speed - 8) * 0.35, 0, 3) : 0;
+    const fov = Math.max(this.camFov, Math.min(vFromH, 75)) + speedFov;
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 6);
     const sx = (Math.random() - 0.5) * this.shake, sy = (Math.random() - 0.5) * this.shake;

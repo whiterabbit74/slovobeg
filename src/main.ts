@@ -38,6 +38,12 @@ let phaseT = 0;
 let lane: number | null = null; // lane the player picked for the current gate (null = no choice yet)
 let heroLane = 0; // lane the runner physically stands in; never "between" gates
 let remainT = 99; // seconds until the current gate row reaches the runner
+let gateV = 0; // running speed for the current gate, m/s
+/** the run speeds up gate by gate: the last gate comes this much faster than the first */
+const SPEED_RAMP = 0.4;
+/** speed for a gate; the row is placed speed × answer time away, so the time to answer never shrinks */
+const gateSpeed = (difficulty: Difficulty, index: number) =>
+  LEVELS[difficulty].speed * (1 + SPEED_RAMP * Math.min(1, index / (RUN_LENGTH - 1)));
 /** the choice freezes shortly before the arch so the runner never jumps lanes inside the posts */
 const LOCK_SEC = 0.3;
 let moved = false; // player gave any input for this gate
@@ -415,8 +421,9 @@ function spawnGate() {
   shownSec = -1;
   remainT = cfg.answerTime;
   lane = null; // no input yet for this gate; the runner keeps his lane, and that lane is the answer
-  if (stage) stage.spawnRow(cfg.speed * cfg.answerTime);
-  else fallbackZ = -cfg.speed * cfg.answerTime;
+  gateV = gateSpeed(run.difficulty, run.index);
+  if (stage) { stage.spawnRow(gateV * cfg.answerTime); stage.targetSpeed = gateV; }
+  else fallbackZ = -gateV * cfg.answerTime;
   updatePrompt();
   markCtrls(null, null);
   const p = $("#prompt"); p?.classList.remove("pop"); void p?.offsetWidth; p?.classList.add("pop");
@@ -476,7 +483,6 @@ function resolve() {
       const p = new THREE.Vector3(); g.labelAnchor(p);
       stage.fx.burst(p, new THREE.Color("#7dffa0"), data.settings.reducedMotion ? 20 : 70);
       if (!data.settings.reducedMotion) stage.fovKick = 6;
-      stage.targetSpeed = LEVELS[run.difficulty].speed * (1 + run.correct * 0.025);
     }
     toast.innerHTML = `<b class="ok">${esc(t.great[Math.floor(Math.random() * t.great.length)])}</b> ${c.glyph} ${esc(src(c))} — <b>${esc(dst(c))}</b>`;
   } else {
@@ -565,7 +571,7 @@ function togglePause(on: boolean) {
   if (screen !== "run") return;
   paused = on;
   if (stage) {
-    stage.targetSpeed = on ? 0 : run && phase !== "intro" && phase !== "done" ? LEVELS[run.difficulty].speed * (1 + run.correct * 0.025) : 0;
+    stage.targetSpeed = on ? 0 : run && phase !== "intro" && phase !== "done" ? gateV : 0;
     stage.brake = on;
     if (!on) { stage.hero.turnTarget = 1; if (phase !== "intro" && phase !== "done") stage.hero.setMode("run"); }
   }
@@ -601,8 +607,8 @@ function tick(dt: number) {
   }
   if (phase === "intro" && phaseT > INTRO_GO + 0.7) spawnGate();
   if (phase === "approach") {
-    const z = stage?.row ? stage.row.group.position.z : (fallbackZ += cfg.speed * dt);
-    const remain = Math.max(0, -z / cfg.speed);
+    const z = stage?.row ? stage.row.group.position.z : (fallbackZ += gateV * dt);
+    const remain = Math.max(0, -z / gateV);
     remainT = remain;
     const sec = Math.ceil(remain);
     if (sec !== shownSec) {
@@ -620,7 +626,7 @@ function tick(dt: number) {
     $("#toast")?.classList.remove("show");
     run = advance(run);
     if (isFinished(run)) finishRun();
-    else { spawnGate(); if (stage) stage.targetSpeed = cfg.speed * (1 + run.correct * 0.025); }
+    else spawnGate();
   }
   // gate labels follow the arches
   if (stage && (phase === "approach" || phase === "feedback")) {
