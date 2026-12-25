@@ -176,9 +176,13 @@ function showMenu() {
 
 function dailyAvailable() { return data.daily.last !== today(); }
 
-const BUBBLE_AT = new THREE.Vector3(-0.35, 1.72, 0);
+/** beside the hero's hair: the bubble sits up and to the right of it, its tail pointing at the head */
+const BUBBLE_AT = new THREE.Vector3(0.2, 1.66, 0);
+/** wide screens: the side buttons are far away and the ribbon is close, so it sits lower, beside the face */
+const BUBBLE_AT_WIDE = new THREE.Vector3(0.26, 1.4, 0);
+const MENU_W = 520; // .menu max-width
 /** write an inline style only when it changes (runs every frame) */
-function css(el: HTMLElement, prop: "left" | "top" | "width" | "transform" | "fontSize" | "opacity", v: string) {
+function css(el: HTMLElement, prop: "left" | "top" | "bottom" | "width" | "transform" | "fontSize" | "opacity", v: string) {
   if (el.style[prop] !== v) el.style[prop] = v;
 }
 
@@ -186,9 +190,11 @@ function positionBubble() {
   const b = document.getElementById("bubble");
   if (!b) return;
   if (!stage) { css(b, "left", "56%"); css(b, "top", "38%"); return; }
-  const p = stage.project(BUBBLE_AT);
-  css(b, "left", `${Math.round(Math.min(p.x, innerWidth - 170))}px`);
-  css(b, "top", `${Math.round(Math.max(p.y - 40, 190))}px`);
+  const p = stage.project(innerWidth >= 700 ? BUBBLE_AT_WIDE : BUBBLE_AT);
+  // the bubble is positioned inside the centered menu column, not the window
+  const w = Math.min(innerWidth, MENU_W), x0 = (innerWidth - w) / 2;
+  css(b, "left", `${Math.round(Math.min(p.x - x0, w - 170))}px`);
+  css(b, "bottom", `${Math.round(innerHeight - p.y)}px`);
 }
 
 function pickLesson(d: Difficulty) {
