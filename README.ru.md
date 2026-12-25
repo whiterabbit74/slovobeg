@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://whiterabbit74.github.io/slovobeg/"><img src="docs/cover.jpg" alt="Словобег: мальчик с рюкзаком машет рукой на горной дороге, рядом логотип игры"></a>
+  <a href="https://whiterabbit74.github.io/slovobeg/"><img src="public/cover.jpg" alt="Словобег: мальчик с рюкзаком машет рукой на горной дороге, рядом логотип игры"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
@@ -12,10 +12,10 @@
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/demo.webp" alt="Забег: правильные ворота, спотыкание на неправильных и трое ворот на сложном уровне"></td>
-    <td width="25%"><img src="docs/hard.jpg" alt="Сложный уровень: слово «волк» и трое ворот, bear, wolf и squirrel"></td>
-    <td width="25%"><img src="docs/lessons.jpg" alt="Список уроков: животные, еда и напитки, транспорт, природа"></td>
-    <td width="25%"><img src="docs/results.jpg" alt="Финиш: 9 из 10 правильно, две звезды и слова забега"></td>
+    <td width="25%"><img src="docs/github/demo.webp" alt="Забег: правильные ворота, спотыкание на неправильных и трое ворот на сложном уровне"></td>
+    <td width="25%"><img src="docs/github/hard.jpg" alt="Сложный уровень: слово «волк» и трое ворот, bear, wolf и squirrel"></td>
+    <td width="25%"><img src="docs/github/lessons.jpg" alt="Список уроков: животные, еда и напитки, транспорт, природа"></td>
+    <td width="25%"><img src="docs/github/results.jpg" alt="Финиш: 9 из 10 правильно, две звезды и слова забега"></td>
   </tr>
   <tr>
     <td align="center">Забег</td>
@@ -53,7 +53,24 @@
 - У героя нет записанных анимаций: бег, взмах рукой, спотыкание и моргание рассчитываются на ходу.
 - Качество графики подстраивается под устройство. Без WebGL 2 игра переходит в простой 2D-режим.
 
-В этом репозитории лежит собранная игра, которую отдаёт GitHub Pages. Исходный код закрыт.
+## Запуск у себя
+
+Нужен Node.js 22.12 или новее.
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # правила игры: порядок ворот, повторы, честные полосы
+npm run build    # сборка в dist/
+```
+
+| Путь | Что там |
+|---|---|
+| [`src/engine.ts`](src/engine.ts) | Правила забега, без графики |
+| [`src/content.ts`](src/content.ts) | Уроки и слова |
+| [`src/game/`](src/game) | 3D-сцена: мир, ворота, герой, эффекты |
+| [`src/main.ts`](src/main.ts) | Меню, экран забега и управление |
+| [`tools/`](tools) | Выгрузка героя из Blender, озвучка, деплой |
 
 ## Благодарности
 

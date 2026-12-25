@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://whiterabbit74.github.io/slovobeg/"><img src="docs/cover.jpg" alt="Slovobeg: a boy with a backpack waves from a mountain road next to the game logo"></a>
+  <a href="https://whiterabbit74.github.io/slovobeg/"><img src="public/cover.jpg" alt="Slovobeg: a boy with a backpack waves from a mountain road next to the game logo"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
@@ -12,10 +12,10 @@ A 3D runner that teaches kids English words. A Russian word appears at the top, 
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/demo.webp" alt="Gameplay: a correct gate, a stumble at a wrong one, then three gates on the hard level"></td>
-    <td width="25%"><img src="docs/hard.jpg" alt="Hard level: the word for wolf and three gates, bear, wolf and squirrel"></td>
-    <td width="25%"><img src="docs/lessons.jpg" alt="Lesson list: animals, food and drinks, transport, nature"></td>
-    <td width="25%"><img src="docs/results.jpg" alt="Finish screen: 9 out of 10 correct, two stars and the words of the run"></td>
+    <td width="25%"><img src="docs/github/demo.webp" alt="Gameplay: a correct gate, a stumble at a wrong one, then three gates on the hard level"></td>
+    <td width="25%"><img src="docs/github/hard.jpg" alt="Hard level: the word for wolf and three gates, bear, wolf and squirrel"></td>
+    <td width="25%"><img src="docs/github/lessons.jpg" alt="Lesson list: animals, food and drinks, transport, nature"></td>
+    <td width="25%"><img src="docs/github/results.jpg" alt="Finish screen: 9 out of 10 correct, two stars and the words of the run"></td>
   </tr>
   <tr>
     <td align="center">A run</td>
@@ -53,7 +53,24 @@ There is no server, sign-up or analytics. Progress is stored only in your browse
 - The hero has no recorded animation clips: running, waving, stumbling and blinking are all computed as he moves.
 - Graphics quality adapts to the device. Without WebGL 2 the game switches to a simple 2D mode.
 
-This repository holds the built game that GitHub Pages serves. The source code is not public.
+## Run it locally
+
+You need Node.js 22.12 or newer.
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # game rules: gate order, repeats, fair lanes
+npm run build    # production build in dist/
+```
+
+| Path | What is there |
+|---|---|
+| [`src/engine.ts`](src/engine.ts) | Rules of a run, with no graphics |
+| [`src/content.ts`](src/content.ts) | Lessons and words |
+| [`src/game/`](src/game) | 3D scene: world, gates, hero, effects |
+| [`src/main.ts`](src/main.ts) | Menus, HUD and input |
+| [`tools/`](tools) | Hero export from Blender, voice generation, deploy |
 
 ## Credits
 

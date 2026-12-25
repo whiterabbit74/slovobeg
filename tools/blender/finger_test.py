@@ -2,7 +2,7 @@
 import bpy, math, os, sys
 from mathutils import Vector
 OUT = sys.argv[sys.argv.index("--")+1]
-bpy.ops.wm.open_mainfile(filepath="/Users/mymac/Work/videos/boy-character/boy_master.blend")
+bpy.ops.wm.open_mainfile(filepath=os.environ["BOY_BLEND"])
 sc = bpy.context.scene; sc.render.resolution_x = 600; sc.render.resolution_y = 600
 ch = bpy.data.objects["Boy_Character"]; arm = bpy.data.objects["BoyRig"]
 ch.modifiers["CorrectiveSmooth"].show_render = False

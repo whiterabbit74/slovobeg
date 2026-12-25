@@ -5,17 +5,16 @@
 - exports GLB (no animations; animation is procedural in the game)
 Usage: Blender -b -P export_hero.py -- <out.glb>
 """
-import bpy, bmesh, math, sys
+import bpy, bmesh, math, os, sys
 from mathutils import Vector
 OUT = sys.argv[sys.argv.index("--") + 1]
-bpy.ops.wm.open_mainfile(filepath="/Users/mymac/Work/videos/boy-character/boy_master.blend")
+bpy.ops.wm.open_mainfile(filepath=os.environ["BOY_BLEND"])
 ch = bpy.data.objects["Boy_Character"]; arm = bpy.data.objects["BoyRig"]; bp = bpy.data.objects["Boy_Backpack"]
 for o in list(bpy.data.objects):
     if o.type in ("CAMERA", "LIGHT"): bpy.data.objects.remove(o, do_unlink=True)
 ch.modifiers.remove(ch.modifiers["CorrectiveSmooth"])
 
 # eyelids: a Blink shape key built from the eye region (see blink_key.py)
-import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blink_key import add_blink
 add_blink(ch)
